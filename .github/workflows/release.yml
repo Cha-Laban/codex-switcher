@@ -1,0 +1,161 @@
+name: Build and Release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a versioned GitHub release after every build passes
+        type: boolean
+        default: true
+  push:
+    tags:
+      - 'v*'
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: always
+  MACOSX_DEPLOYMENT_TARGET: '13.0'
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and unit tests
+        shell: pwsh
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add x86_64-pc-windows-msvc
+          cargo test --locked --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Installer and portable archive
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "([0-9.]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw 'Version tag mismatch' }
+          $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          if (!(Test-Path $nsis)) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          & $nsis installer.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $prefix = "Codex-Switcher-v$version-windows-x86_64"
+          Move-Item CodexSwitcher-x64-Setup.exe "dist/$prefix-setup.exe"
+          Compress-Archive -Path target/x86_64-pc-windows-msvc/release/codex-switcher.exe -DestinationPath "dist/$prefix.zip"
+          Get-ChildItem dist | Format-Table Name,Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x86_64
+          path: dist/*
+          if-no-files-found: error
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            arch: arm64
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and unit tests
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add ${{ matrix.target }}
+          cargo test --locked --release --target ${{ matrix.target }}
+          cargo build --locked --release --target ${{ matrix.target }}
+      - name: Package and verify
+        run: |
+          version="$(sed -nE 's/^version = "([0-9.]+)"$/\1/p' Cargo.toml | head -1)"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then exit 1; fi
+          bash scripts/package-macos.sh "target/${{ matrix.target }}/release/codex-switcher" "${{ matrix.arch }}" "$version" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.arch }}
+          path: target/${{ matrix.target }}/release/codex-switcher
+          if-no-files-found: error
+  universal:
+    needs: macos
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: binary-arm64
+          path: binaries/arm64
+      - uses: actions/download-artifact@v4
+        with:
+          name: binary-x86_64
+          path: binaries/x86_64
+      - name: Combine and verify universal package
+        run: |
+          lipo -create binaries/arm64/codex-switcher binaries/x86_64/codex-switcher -output binaries/codex-switcher
+          version="$(sed -nE 's/^version = "([0-9.]+)"$/\1/p' Cargo.toml | head -1)"
+          bash scripts/package-macos.sh binaries/codex-switcher universal "$version" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-universal
+          path: dist/*
+          if-no-files-found: error
+  release:
+    needs: [windows, macos, universal]
+    if: github.ref_type == 'tag' || inputs.publish == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: macos-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x86_64
+          path: dist
+      - name: Verify assets and publish version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(sed -nE 's/^version = "([0-9.]+)"$/\1/p' Cargo.toml | head -1)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          prefix="Codex-Switcher-$tag"
+          for name in windows-x86_64-setup.exe windows-x86_64.zip macos-arm64.dmg macos-arm64.zip macos-x86_64.dmg macos-x86_64.zip macos-universal.dmg macos-universal.zip; do
+            test -s "dist/$prefix-$name"
+          done
+          (cd dist && sha256sum -- *.exe *.zip *.dmg > SHA256SUMS.txt)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; bump version to avoid replacing published binaries." >&2
+            exit 1
+          fi
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Codex Switcher $tag" --notes-file CHANGELOG.md --prerelease
