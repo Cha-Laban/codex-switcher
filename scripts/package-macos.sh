@@ -38,9 +38,9 @@ plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 if [[ "$arch" == universal ]]; then
-  lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/codex-switcher"
+  lipo "$app/Contents/MacOS/codex-switcher" -verify_arch arm64 x86_64
 else
-  lipo -verify_arch "$arch" "$app/Contents/MacOS/codex-switcher"
+  lipo "$app/Contents/MacOS/codex-switcher" -verify_arch "$arch"
 fi
 prefix="Codex-Switcher-v$version-macos-$arch"
 ditto -c -k --sequesterRsrc --keepParent "$app" "$out/$prefix.zip"
