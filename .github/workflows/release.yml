@@ -22,7 +22,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Build and unit tests
@@ -52,7 +52,7 @@ jobs:
           Move-Item CodexSwitcher-x64-Setup.exe "dist/$prefix-setup.exe"
           Compress-Archive -Path target/x86_64-pc-windows-msvc/release/codex-switcher.exe -DestinationPath "dist/$prefix.zip"
           Get-ChildItem dist | Format-Table Name,Length
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: windows-x86_64
           path: dist/*
@@ -62,16 +62,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             target: aarch64-apple-darwin
             arch: arm64
-          - runner: macos-15-intel
+          - runner: macos-26-intel
             target: x86_64-apple-darwin
             arch: x86_64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Build and unit tests
@@ -86,29 +86,29 @@ jobs:
           version="$(sed -nE 's/^version = "([0-9.]+)"$/\1/p' Cargo.toml | head -1)"
           if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then exit 1; fi
           bash scripts/package-macos.sh "target/${{ matrix.target }}/release/codex-switcher" "${{ matrix.arch }}" "$version" dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: macos-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: binary-${{ matrix.arch }}
           path: target/${{ matrix.target }}/release/codex-switcher
           if-no-files-found: error
   universal:
     needs: macos
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: binary-arm64
           path: binaries/arm64
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: binary-x86_64
           path: binaries/x86_64
@@ -117,7 +117,7 @@ jobs:
           lipo -create binaries/arm64/codex-switcher binaries/x86_64/codex-switcher -output binaries/codex-switcher
           version="$(sed -nE 's/^version = "([0-9.]+)"$/\1/p' Cargo.toml | head -1)"
           bash scripts/package-macos.sh binaries/codex-switcher universal "$version" dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: macos-universal
           path: dist/*
@@ -129,15 +129,15 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           pattern: macos-*
           path: dist
           merge-multiple: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: windows-x86_64
           path: dist
