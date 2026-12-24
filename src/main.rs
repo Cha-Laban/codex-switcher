@@ -6,6 +6,7 @@ mod actions;
 mod codex;
 mod dialogs;
 mod models;
+mod nas;
 mod process;
 mod profile;
 mod progress;

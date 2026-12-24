@@ -49,7 +49,7 @@ Section
   CreateShortcut "$DESKTOP\Codex Switcher.lnk" "$INSTDIR\codex-switcher.exe" "" "$INSTDIR\switcher-outline.ico" 0
   System::Call 'shell32::SHChangeNotify(i 0x2000, i 0x5, w "$INSTDIR\codex-switcher.exe", p 0)'
   System::Call 'shell32::SHChangeNotify(i 0x2000, i 0x5, w "$DESKTOP\Codex Switcher.lnk", p 0)'
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexSwitcher" "DisplayVersion" "0.5.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexSwitcher" "DisplayVersion" "1.0.0"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexSwitcher" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexSwitcher" "DisplayIcon" "$INSTDIR\codex-switcher.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexSwitcher" "DisplayName" "Codex Switcher"

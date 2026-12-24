@@ -52,6 +52,9 @@ impl Tray {
         };
         add("打开 Codex Switcher", Event::Show);
         add("刷新额度", Event::Run(Action::Refresh(None)));
+        if !s.settings.endpoint.is_empty() {
+            add("同步 WebDAV", Event::Run(Action::Sync));
+        }
         let mut tip = String::from("Codex Switcher");
         for a in s.ordered(false) {
             let id = &a.id;

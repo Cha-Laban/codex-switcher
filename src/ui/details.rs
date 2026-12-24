@@ -352,7 +352,11 @@ impl Main {
             .child(meter(pct as f64, shade, c));
         if !cancelled {
             for (i, (title, desc)) in STEPS.iter().enumerate() {
-                let (status, icon, tone) = if i < index {
+                let (status, icon, tone) = if i == 1
+                    && (self.state.settings.endpoint.is_empty() || !self.state.settings.auto)
+                {
+                    ("未启用", I::Dash, c.sub)
+                } else if i < index {
                     ("已完成", I::CircleCheck, c.accent)
                 } else if i > index {
                     ("等待", I::Dash, c.sub)

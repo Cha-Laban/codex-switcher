@@ -1,5 +1,5 @@
 # Security
 
-Do not include real auth.json, exported accounts, tokens, emails or private WebDAV addresses in issues or logs. Use synthetic fixtures. Use only accounts you are authorized to manage.
+Use only accounts you are authorized to manage. Do not include actual auth.json, account exports, tokens, email addresses, WebDAV URLs or passwords in issues or logs.
 
-The application stores account records locally. The legacy WebDAV/NAS sync is removed. Deleting the app does not remove past exports or data previously uploaded by older versions. Windows DPAPI protects local.dat; macOS uses a per-device Keychain key and authenticated AES-GCM. Portable password-protected backups use Argon2id and AES-GCM. Official client files and explicitly exported plain JSON may remain sensitive.
+Local account records are encrypted with Windows DPAPI or a macOS Keychain-protected AES-GCM key. Password-protected exports use Argon2id and AES-GCM. WebDAV is optional and not configured by default; user-configured remote account and backup files contain full credentials in plaintext JSON. Use a private HTTPS endpoint, restrict access, and never share the remote account folder. Plain JSON exports and the official client login file may contain sensitive credentials.

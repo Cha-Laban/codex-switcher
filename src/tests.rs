@@ -1,4 +1,4 @@
-use crate::{models::*, store};
+use crate::{models::*, nas, store};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde_json::json;
 
@@ -74,6 +74,34 @@ fn imports_and_workspaces() {
     let ai = json!({"codex_accounts":[{"auth_json":a.auth_json}]});
     assert_eq!(Account::parse(&rows(&ai)[0]).unwrap().id, a.id);
     assert!(Account::parse(&json!({"OPENAI_API_KEY":"not-a-key"})).is_err());
+}
+#[test]
+fn deletion_and_offline_addition() {
+    let a = fixture("home");
+    let b = fixture("work");
+    let mut local = Records::from([(a.id.clone(), a)]);
+    let base = nas::versions(&local);
+    local.insert(b.id.clone(), b.clone());
+    let merged = nas::merge(&base, &local, &Records::new(), |_, _| {
+        panic!("unnecessary conflict")
+    })
+    .unwrap();
+    assert_eq!(merged.len(), 1);
+    assert!(merged.contains_key(&b.id));
+}
+#[test]
+fn concurrent_edits_require_choice() {
+    let a = fixture("home");
+    let mut local = Records::from([(a.id.clone(), a.clone())]);
+    let base = nas::versions(&local);
+    let mut remote = local.clone();
+    local.get_mut(&a.id).unwrap().note = "one".into();
+    remote.get_mut(&a.id).unwrap().auth_json["tokens"]["refresh_token"] = json!("rotated");
+    assert!(nas::merge(&base, &local, &remote, |_, _| Err("conflict".into())).is_err());
+    assert_eq!(
+        nas::versions(&nas::merge(&base, &local, &remote, |_, _| Ok(false)).unwrap()),
+        nas::versions(&remote)
+    );
 }
 #[test]
 fn stale_desktop_does_not_overwrite_remote() {
@@ -224,12 +252,14 @@ fn recycle_preserves_details_and_purge_requires_trash() {
 }
 
 #[test]
-fn manual_order_survives_active_change_and_export() {
+fn manual_order_survives_active_change_and_sync() {
     let mut s = Store::default();
     let ids = ["a", "b", "c", "d"].map(|key| fixture(key).id);
     for key in ["a", "b", "c"] {
         s.put_account(fixture(key));
     }
+    let before = s.records.clone();
+    let base = nas::versions(&before);
     let order = |s: &Store| {
         s.ordered(false)
             .iter()
@@ -251,7 +281,7 @@ fn manual_order_survives_active_change_and_export() {
         .map(|(id, a)| (id.clone(), Account::parse(&a.cockpit()).unwrap()))
         .collect();
     let other = Store {
-        records: remote,
+        records: nas::merge(&base, &before, &remote, |_, _| panic!()).unwrap(),
         ..Default::default()
     };
     assert_eq!(order(&other), order(&s));
@@ -395,30 +425,15 @@ fn refresh_yields_to_edits_and_skips_removed_rows() {
 }
 
 #[test]
-fn legacy_remote_settings_are_discarded_on_migration() {
-    let old = json!({
-        "endpoint": "https://example.invalid/",
-        "folder": "/example",
-        "username": "fixture",
-        "password": "fixture",
-        "auto": true,
-        "sync_minutes": 5,
-        "refresh_minutes": 20,
-        "dark": true,
-        "startup": false
-    });
-    let settings: Settings = serde_json::from_value(old).unwrap();
-    assert_eq!(settings.refresh_minutes, 20);
-    assert!(settings.dark);
-    let public = serde_json::to_value(&settings).unwrap();
-    for field in [
-        "endpoint",
-        "folder",
-        "username",
-        "password",
-        "auto",
-        "sync_minutes",
-    ] {
-        assert!(public.get(field).is_none());
-    }
+fn webdav_is_unconfigured_and_opt_in_by_default() {
+    let settings = Settings::default();
+    assert!(settings.endpoint.is_empty());
+    assert!(settings.username.is_empty());
+    assert!(settings.password.is_empty());
+    assert!(!settings.auto);
+    let serialized = serde_json::to_value(&settings).unwrap();
+    assert_eq!(serialized["endpoint"], "");
+    assert_eq!(serialized["username"], "");
+    assert_eq!(serialized["password"], "");
+    assert_eq!(serialized["auto"], false);
 }

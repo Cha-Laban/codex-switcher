@@ -1,5 +1,8 @@
 use super::*;
+use crate::models::Result as Outcome;
 use rfd::FileDialog;
+const URL: &str = "";
+const DIR: &str = "/CodexSwitcher/";
 
 fn line(label: &'static str, control: impl IntoElement) -> Div {
     row()
@@ -31,6 +34,12 @@ fn toggle(
         line(label, row().h(px(32.)).child(switch))
     }
 }
+fn changed(a: &Settings, b: &Settings) -> bool {
+    a.endpoint != b.endpoint
+        || a.folder != b.folder
+        || a.username != b.username
+        || a.password != b.password
+}
 impl Main {
     fn value(&self, i: usize, cx: &App) -> String {
         self.fields[i].read(cx).value().to_string()
@@ -44,10 +53,12 @@ impl Main {
         self.export = None;
         self.files.clear();
         self.batch = Batch::default();
+        self.verified = false;
+        self.show_pass = false;
         self.draft = Settings::default();
     }
     pub(super) fn open(&mut self, p: Panel, w: &mut Window, cx: &mut Ctx) {
-        if self.busy {
+        if self.busy || self.testing {
             return;
         }
         self.close();
@@ -56,14 +67,38 @@ impl Main {
             Panel::Settings => {
                 self.draft = self.state.settings.clone();
                 let d = &self.draft;
-                self.fields = vec![field(
-                    &d.refresh_minutes.to_string(),
-                    "15",
-                    false,
-                    false,
-                    w,
-                    cx,
-                )];
+                let local = d.endpoint.is_empty();
+                let folder = if local && d.folder.is_empty() {
+                    DIR
+                } else {
+                    &d.folder
+                };
+                self.fields = vec![
+                    field(
+                        if local { URL } else { &d.endpoint },
+                        "https://",
+                        false,
+                        false,
+                        w,
+                        cx,
+                    ),
+                    field(folder, DIR, false, false, w, cx),
+                    field(&d.username, "WebDAV 用户名", false, false, w, cx),
+                    field(
+                        "",
+                        if d.password.is_empty() {
+                            "WebDAV 密码"
+                        } else {
+                            "已保存，留空保留"
+                        },
+                        true,
+                        false,
+                        w,
+                        cx,
+                    ),
+                    field(&d.sync_minutes.to_string(), "5", false, false, w, cx),
+                    field(&d.refresh_minutes.to_string(), "15", false, false, w, cx),
+                ];
             }
             Panel::Import => {
                 self.tab = ImportTab::Browser;
@@ -114,6 +149,10 @@ impl Main {
                 if !matches!(e, InputEvent::Change) {
                     return;
                 }
+                if v.panel == Panel::Settings && i < 4 {
+                    v.verified = false;
+                    v.feedback.clear();
+                }
                 if v.panel == Panel::Import && i == 0 && v.tab == ImportTab::Json {
                     let text = v.value(0, cx);
                     v.batch = Batch::default();
@@ -127,18 +166,114 @@ impl Main {
         }
         cx.notify();
     }
-    fn save_settings(&mut self, cx: &mut Ctx) {
+    fn connection(&self, cx: &App) -> Outcome<Settings> {
         let mut cfg = self.draft.clone();
-        cfg.refresh_minutes = self.value(0, cx).trim().parse().unwrap_or(u64::MAX);
-        if cfg.refresh_minutes > 1440 {
-            self.feedback = "刷新间隔限 0–1440 分钟".into();
-            cx.notify();
+        cfg.endpoint = self.value(0, cx).trim().to_owned();
+        cfg.folder = self.value(1, cx).trim().to_owned();
+        cfg.username = self.value(2, cx).trim().to_owned();
+        let pass = self.value(3, cx);
+        if cfg.endpoint.is_empty() {
+            cfg.endpoint.clear();
+            cfg.username.clear();
+            cfg.password.clear();
+            cfg.auto = false;
+            return Ok(cfg);
+        }
+        if !pass.is_empty()
+            || cfg.endpoint != self.draft.endpoint
+            || cfg.username != self.draft.username
+        {
+            cfg.password = pass;
+        }
+        if cfg.username.is_empty() || cfg.password.is_empty() {
+            return Err("请填写用户名和密码，更换地址或用户名后需重新输入密码".into());
+        }
+        Ok(cfg)
+    }
+    fn test(&mut self, cx: &mut Ctx) {
+        let cfg = match self.connection(cx) {
+            Ok(cfg) if !cfg.endpoint.is_empty() => cfg,
+            Ok(_) => {
+                self.feedback = "请填写地址、用户名和密码".into();
+                return;
+            }
+            Err(e) => {
+                self.feedback = e;
+                return;
+            }
+        };
+        if cfg.endpoint.starts_with("http:")
+            && crate::dialogs::confirm("此地址会通过 HTTP 明文发送密码。继续测试吗？").is_err()
+        {
             return;
+        }
+        self.testing = true;
+        self.verified = false;
+        self.feedback = "正在测试读写与删除…".into();
+        cx.spawn(async move |this, cx| {
+            let (cfg, result) = cx
+                .background_executor()
+                .spawn(async move {
+                    let r = crate::nas::test(&cfg);
+                    (cfg, r)
+                })
+                .await;
+            let _ = this.update(cx, |v, cx| {
+                v.testing = false;
+                if v.panel == Panel::Settings && v.connection(cx).is_ok_and(|d| !changed(&cfg, &d))
+                {
+                    match result {
+                        Ok(()) => {
+                            v.verified = true;
+                            v.feedback = "连接成功，目录可读写".into()
+                        }
+                        Err(e) => v.feedback = e,
+                    }
+                } else {
+                    v.feedback.clear();
+                }
+                cx.notify();
+            });
+        })
+        .detach()
+    }
+    fn save_settings(&mut self, cx: &mut Ctx) {
+        let mut cfg = match self.connection(cx) {
+            Ok(cfg) => cfg,
+            Err(e) => {
+                self.feedback = e;
+                return;
+            }
+        };
+        if !cfg.endpoint.is_empty() && changed(&cfg, &self.state.settings) && !self.verified {
+            self.feedback = "请先测试连接".into();
+            return;
+        }
+        cfg.sync_minutes = self.value(4, cx).trim().parse().unwrap_or(0);
+        cfg.refresh_minutes = self.value(5, cx).trim().parse().unwrap_or(u64::MAX);
+        if !(1..=1440).contains(&cfg.sync_minutes) || cfg.refresh_minutes > 1440 {
+            self.feedback = "同步间隔限 1–1440 分钟，刷新间隔限 0–1440 分钟".into();
+            return;
+        }
+        if !cfg.endpoint.is_empty()
+            && (changed(&cfg, &self.state.settings) || (cfg.auto && !self.state.settings.auto))
+        {
+            let warning = if cfg.endpoint.starts_with("http:") {
+                "WebDAV 同步会把完整明文账号凭据写入你指定的服务器。HTTP 还会明文传输数据，请仅使用你控制的私有目录；建议 HTTPS。确认启用？"
+            } else {
+                "WebDAV 同步会把完整明文账号凭据写入你指定的服务器。请只使用你控制的私有 HTTPS 目录，不要共享远程文件。确认启用？"
+            };
+            if crate::dialogs::confirm(warning).is_err() {
+                return;
+            }
         }
         self.close();
         self.run(Action::SaveSettings(cfg), cx);
     }
     fn settings_ui(&self, c: Colors, cx: &mut Ctx) -> (Div, Div) {
+        let ready = self.connection(cx).is_ok_and(|d| {
+            d.endpoint.is_empty() || !changed(&d, &self.state.settings) || self.verified
+        });
         let d = &self.draft;
         let body = column()
             .gap_3()
@@ -156,11 +291,74 @@ impl Main {
             .child(line(
                 "刷新间隔（分钟）",
                 row()
-                    .child(div().w(px(98.)).child(Input::new(&self.fields[0])))
+                    .child(div().w(px(98.)).child(Input::new(&self.fields[5])))
                     .child(muted("0 表示关闭", c)),
             ))
+            .child(div().h(px(1.)).bg(rgb(c.line)))
+            .child(muted("WebDAV 同步", c))
+            .child(line("WebDAV 地址", Input::new(&self.fields[0])))
+            .child(line("远程目录", Input::new(&self.fields[1])))
+            .child(line("用户名", Input::new(&self.fields[2])))
+            .child(line(
+                "密码",
+                Input::new(&self.fields[3]).suffix(
+                    btn("show-pass", "", cx, |v, w, cx| {
+                        v.show_pass = !v.show_pass;
+                        v.fields[3].update(cx, |i, cx| i.set_masked(!v.show_pass, w, cx));
+                    })
+                    .ghost()
+                    .icon(if self.show_pass { I::EyeOff } else { I::Eye }),
+                ),
+            ))
+            .child(line(
+                "",
+                row()
+                    .child(
+                        action_button(
+                            "test",
+                            "测试连接",
+                            None,
+                            Tone::Neutral,
+                            c,
+                            cx,
+                            |v, _, cx| v.test(cx),
+                        )
+                        .w(px(98.))
+                        .loading(self.testing)
+                        .unavailable(self.testing || self.busy),
+                    )
+                    .child(
+                        muted(
+                            if self.feedback.is_empty() {
+                                if ready {
+                                    "未更改连接"
+                                } else {
+                                    "等待测试"
+                                }
+                            } else {
+                                &self.feedback
+                            },
+                            c,
+                        )
+                        .flex_1()
+                        .text_color(rgb(if self.verified {
+                            c.accent
+                        } else if self.feedback.is_empty() || self.testing {
+                            c.sub
+                        } else {
+                            0xe05252
+                        })),
+                    ),
+            ))
+            .child(toggle("auto", "自动同步", d.auto, cx, |v, b| {
+                v.draft.auto = b
+            }))
+            .child(line(
+                "同步间隔（分钟）",
+                div().w(px(98.)).child(Input::new(&self.fields[4])),
+            ))
             .child(muted(
-                "本地安全模式：账号仅保存在此设备，跨设备迁移请使用加密备份。",
+                "账号 JSON 含完整登录凭据，务必使用自有、私有 HTTPS 目录。默认不连接；清空地址关闭同步。",
                 c,
             ));
         let body = body.when(self.state.rollback.is_some(), |s| {
@@ -180,7 +378,7 @@ impl Main {
                         },
                     )
                     .w(px(98.))
-                    .unavailable(self.busy),
+                    .unavailable(self.testing || self.busy),
                 ),
             ))
         });
@@ -190,7 +388,7 @@ impl Main {
                 action_button("save", "保存", None, Tone::Primary, c, cx, |v, _, cx| {
                     v.save_settings(cx)
                 })
-                .unavailable(self.busy),
+                .unavailable(!ready || self.testing),
             ),
         )
     }
@@ -752,7 +950,7 @@ impl Main {
                         btn("close", "", cx, |v, _, _| v.close())
                             .ghost()
                             .icon(I::Close)
-                            .unavailable(self.busy),
+                            .unavailable(self.testing || self.busy),
                     ),
             )
             .child(
@@ -777,7 +975,7 @@ impl Main {
         } else {
             let browser = self.panel == Panel::Import && self.tab == ImportTab::Browser;
             let mut bar = action_bar(c);
-            if !self.feedback.is_empty() {
+            if !self.feedback.is_empty() && self.panel != Panel::Settings {
                 bar = bar.child(
                     row()
                         .flex_1()
@@ -806,7 +1004,7 @@ impl Main {
                         action_button("cancel", label, None, Tone::Neutral, c, cx, |v, _, _| {
                             v.close()
                         })
-                        .unavailable(self.busy),
+                        .unavailable(self.testing || self.busy),
                     )
                     .when(!browser, |s| s.child(footer)),
             )

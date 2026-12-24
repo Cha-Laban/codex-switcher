@@ -1,66 +1,80 @@
 # Codex Switcher
 
-轻量级 Codex 账号切换与额度监控工具，基于 Rust + GPUI。面向 Windows 和 macOS 的本地账号管理；仅用于你本人有权使用的 ChatGPT/Codex 账号。
+**Windows 与 macOS 的轻量级 Codex 账号切换、额度监控和 WebDAV 同步工具。** 基于 Rust + GPUI，便于管理自己有权使用的多个 ChatGPT/Codex 账号。
 
 [![Build and Release](https://github.com/Cha-Laban/codex-switcher/actions/workflows/release.yml/badge.svg)](https://github.com/Cha-Laban/codex-switcher/actions/workflows/release.yml)
-[GitHub Releases 下载](https://github.com/Cha-Laban/codex-switcher/releases)
-
-## 下载与安装
-
-| 平台 | 推荐格式 | 版本 |
-| --- | --- | --- |
-| Windows 10/11 x64 | Setup .exe / 便携 .zip | x86_64 |
-| macOS 13+ Apple Silicon | .dmg / .zip | arm64 |
-| macOS 13+ Intel | .dmg / .zip | x86_64 |
-| macOS 13+ 通用 | .dmg / .zip | Universal |
-
-所有安装包以 Releases 中实际生成的文件为准；Windows ARM64 未提供原生版本。首个跨平台公开版本是测试版，尚未完成真实账号、所有系统版本及硬件的端到端联调。Windows 安装包未提供 Authenticode 签名；macOS 构建使用 ad-hoc 签名，未进行 Apple notarization。请核对同版本的 `SHA256SUMS.txt`。不要关闭系统安全保护。
-
-Windows 运行安装包或解压 ZIP 后启动 `codex-switcher.exe`。macOS 打开 DMG 后将 Codex Switcher.app 拖入 Applications；ZIP 解压后也请移入 Applications。安装、启动前请先保存官方客户端工作。
+[查看所有版本与下载安装包](https://github.com/Cha-Laban/codex-switcher/releases)
 
 ## 功能
 
-- 浏览器官方授权、捕获当前登录、导入已有授权文件。
-- 额度查询、刷新频率、账号备注、排序、回收站、系统托盘。
-- 一键切换时核验本地登录、关闭官方桌面端、备份并原子替换登录文件、重启客户端。
-- Windows 本地数据使用 DPAPI；macOS 使用登录钥匙串保存随机密钥，对本地账号库 AES-256-GCM 加密。
-- 加密备份通过 Argon2id + AES-256-GCM；支持手动迁移，默认不向其他服务发送账号数据。
-- 兼容原有 Codex auth.json、CC Switch、Cockpit Tools、ai-switcher 等导入格式。登录令牌可能轮换，不建议同时运行多个管理工具。
+- **一键切换账号**：自动核验登录、备份当前身份、原子替换登录文件，并重启官方桌面端。
+- **实时额度与订阅信息**：查看各账号额度、重置时间、套餐，支持定时刷新。
+- **账号整理**：官方浏览器授权、本机登录捕获、导入导出、备注、排序、回收站。
+- **WebDAV 同步**：手动配置自己的服务地址、目录、用户名和密码，可选择手动或自动同步；支持版本冲突处理、远程备份及并发写入校验。
+- **本机安全存储**：Windows DPAPI 与 macOS Keychain + AES-256-GCM；支持 Argon2id + AES-256-GCM 加密备份。
+- **平台适配**：系统托盘、开机启动、深色模式；Windows 与 Apple Silicon、Intel Mac。
 
-## 使用流程
+## 下载安装
 
-1. 安装官方 ChatGPT/Codex 桌面端并启动一次，确保其使用文件登录存储（`~/.codex/auth.json`）。Windows 通过官方 Codex 应用包和本地 app-server；macOS 从 Applications 下包含 Codex CLI 的官方 ChatGPT/Codex 应用定位。
-2. 点击「导入账号」选择浏览器授权、捕获当前或导入备份。仅导入自己有权使用的账号。
-3. 查看额度，确认目标账号；保存正在进行的任务，再切换。工具会退出官方桌面端。若检测到多个 macOS 实例或无法正常退出，会停止写入登录文件。
-4. 回退使用「设置 → 恢复登录」。切换会影响使用同一登录文件的其他客户端，下次运行时其登录可能随之变化。
-5. 跨电脑迁移时，推荐加密备份，不要传输明文令牌文件。
+请选择 Releases 中与你设备匹配的文件：
 
-## 隐私
+| 系统 | 架构 | 安装版 | 便携版 |
+|---|---|---|---|
+| Windows 10/11 | x86_64 | Setup.exe | ZIP |
+| macOS 13+ | Apple Silicon (arm64) | DMG | ZIP |
+| macOS 13+ | Intel (x86_64) | DMG | ZIP |
+| macOS 13+ | Universal | DMG | ZIP |
 
-公开版本移除旧版的 WebDAV/NAS 同步、默认服务地址及账号配置。升级时旧远程配置字段不再加载或保存；过去已经上传到其他服务的文件不受本程序控制，请在自己的服务上单独检查并清理。原有 Windows 本地账号库读取方式保留。
+Windows 运行安装包，或解压 ZIP 后启动 `codex-switcher.exe`。macOS 打开 DMG 或解压 ZIP，将应用拖入 Applications。
 
-本地数据目录：Windows `%LOCALAPPDATA%\CodexSwitcher`；macOS `~/Library/Application Support/CodexSwitcher`。请勿把 `local.dat`、`auth.json`、导出文件、Keychain 密钥或运行日志上传 GitHub。明文 JSON 导出包括可用于登录的身份凭据，只有确有迁移需求时才导出。不要将它们发送给他人。官方客户端自身的 auth.json、明确导出的明文文件不由本工具加密。
+本项目为独立开发的公开测试版，不是 OpenAI 官方产品。安装包未提供 Windows Authenticode 签名或 Apple notarization；macOS 为 ad-hoc 签名。请核对 Releases 的 `SHA256SUMS.txt`，不要关闭系统安全保护。Windows ARM64 暂不提供原生包；真实设备与账号切换仍需联调。
 
-额度/订阅信息仅与官方 Codex 服务及 ChatGPT 官方域名通信；不提供远程账号库、遥测或第三方自动更新服务。订阅状态接口变化可能导致有效期无法显示。
+## 快速上手
 
-## 本地构建
+1. 安装并运行一次官方 ChatGPT/Codex 桌面端，确认 Codex 使用文件登录存储（`~/.codex/auth.json`）。
+2. 点击「导入账号」，可使用官方浏览器授权、捕获当前登录、导入 `auth.json` 或已有工具的备份。
+3. 查看额度，保存正在运行的任务后选择账号切换。如需回退，在设置中点击「恢复登录」。
+4. 多设备同步请按下方步骤配置自己的 WebDAV。
 
-Rust stable，Windows 需 MSVC C++、Windows SDK 和 NSIS；macOS 需 Xcode Command Line Tools。
+### WebDAV 同步
+
+默认服务地址、用户名及密码均为空；自动同步默认关闭，不会自动连接任何服务器。
+
+1. 进入「设置 → WebDAV 同步」，填写自己的 WebDAV 地址、用户名、密码及专用远程目录。
+2. 点击「测试连接」，确认读写权限后保存。使用自己的私有 HTTPS 服务，勿使用公共共享文件夹。
+3. 点击同步按钮手动同步，或按需要开启自动同步。
+4. 另一设备配置相同服务与独立账号库目录。首次同步及冲突时请仔细确认账号和版本。
+
+**安全提醒：** WebDAV 上的账号库与远程备份为包含完整登录凭据的 JSON。仅连接你自己控制的服务器，限制访问权限，不要分享远程目录或账号文件。使用 HTTPS 保护传输；HTTP 会明文传输密码与账号数据。远程备份保留最近十份，切换或同步前请先保存工作。建议手动导出加密备份作为第二份本机副本。
+
+## 数据与隐私
+
+- Windows：`%LOCALAPPDATA%\CodexSwitcher`
+- macOS：`~/Library/Application Support/CodexSwitcher`
+- 本机账号库加密保存；WebDAV 可选，服务地址由用户自行设置。
+- 不内置账号、私人地址、遥测或第三方远程更新服务。仅在明确配置同步后与 WebDAV 通信。
+- 明文 JSON 导入导出含登录令牌，请勿上传 GitHub 或发给第三方；跨设备迁移优先建议使用加密备份。
+- 额度和订阅信息通过官方 Codex 服务及 ChatGPT 域名获取，接口变化时部分信息可能无法展示。
+- 工具会在切换前退出官方桌面客户端，其他共享同一身份文件的应用可能在重新读取时改变登录身份；请勿同时使用多种账号管理工具刷新相同账号。
+
+## 开发与构建
+
+Rust stable。Windows 需要 MSVC C++、Windows SDK 及 NSIS；macOS 需要 Xcode Command Line Tools。
 
 ```text
 cargo test --locked --release
 cargo build --locked --release
 ```
 
-Windows 安装包：先用 `cargo build --locked --release --target x86_64-pc-windows-msvc` 构建，再运行 `makensis installer.nsi`。
-macOS: 在对应架构执行构建，再用 `bash scripts/package-macos.sh target/release/codex-switcher arm64 0.5.0 dist` （Intel 使用 x86_64）。
+Windows: `cargo build --locked --release --target x86_64-pc-windows-msvc`，再运行 `makensis installer.nsi`。
+macOS: 使用相应架构构建，运行 `bash scripts/package-macos.sh target/release/codex-switcher arm64 1.0.0 dist`（Intel 选择 x86_64）。
 
-版本发布由 GitHub Actions 构建、执行单元测试，再打包 Windows 与三个 macOS 架构，生成校验清单，并创建 GitHub Release。检查通过之前不会发布安装包。发布时同步更新 Cargo.toml、Cargo.lock、安装器版本和更新日志。
+GitHub Actions 自动构建 Windows x64 及 macOS ARM、Intel、Universal，测试通过后生成对应版本的 Release 和 SHA-256 校验文件。
 
-## 参考及归属
+## 参考
 
-- [xw-yin/ai-switcher](https://github.com/xw-yin/ai-switcher)：macOS 应用定位及切换功能的参考；本项目的 macOS 实现独立编写，没有直接复制该仓库源码或素材。
-- [Codex](https://github.com/openai/codex)：官方 CLI 和 App Server。
+- [xw-yin/ai-switcher](https://github.com/xw-yin/ai-switcher)：macOS 切换功能参考；本项目独立编写适配实现。
+- [OpenAI Codex](https://github.com/openai/codex)：官方 CLI 和 App Server。
 - [CC Switch](https://github.com/farion1231/cc-switch)：账号迁移格式参考。
 
-本项目不是 OpenAI 官方产品。使用受服务条款约束。请对安全问题进行负责任的报告；勿在公开 Issues 中附带真实账号信息、令牌、登录文件或私密配置。
+若报告问题，请勿上传真实账号、登录文件、令牌、WebDAV 地址及密码。

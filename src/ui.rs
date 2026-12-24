@@ -67,10 +67,14 @@ pub struct Main {
     login_display: Option<(crate::progress::LoginPhase, u64)>,
 
     scan: Instant,
+    pull: Instant,
     refresh: Instant,
     panel: Panel,
     fields: Vec<Field>,
     feedback: String,
+    verified: bool,
+    testing: bool,
+    show_pass: bool,
     draft: Settings,
     tab: ImportTab,
     compact: bool,
@@ -341,6 +345,7 @@ impl Main {
             login_display: None,
 
             scan: Instant::now(),
+            pull: Instant::now(),
             refresh: Instant::now(),
             progress: None,
             last_step: 0,
@@ -351,6 +356,9 @@ impl Main {
             panel: Panel::Home,
             fields: vec![],
             feedback: String::new(),
+            verified: false,
+            testing: false,
+            show_pass: false,
             draft: Settings::default(),
             tab: ImportTab::Browser,
             compact: false,
@@ -360,7 +368,12 @@ impl Main {
             export: None,
             note_id: String::new(),
         };
-        view.run(Action::Init, cx);
+        if view.state.settings.endpoint.is_empty() && std::env::args().any(|arg| arg == "--connect")
+        {
+            view.open(Panel::Settings, w, cx);
+        } else {
+            view.run(Action::Init, cx);
+        }
         view
     }
     pub fn tick(&mut self, cx: &mut Context<Self>) {
@@ -389,16 +402,20 @@ impl Main {
             return;
         }
         let cfg = &self.state.settings;
+        let sync = cfg.auto && self.pull.elapsed().as_secs() >= cfg.sync_minutes * 60;
         let refresh =
             cfg.refresh_minutes > 0 && self.refresh.elapsed().as_secs() >= cfg.refresh_minutes * 60;
         self.scan = Instant::now();
+        if sync {
+            self.pull = Instant::now();
+        }
         if refresh {
             self.refresh = Instant::now();
         }
-        self.run(Action::Tick(refresh), cx);
+        self.run(Action::Tick(sync, refresh), cx);
     }
     pub fn working(&self) -> bool {
-        self.busy || self.background
+        self.busy || self.background || self.testing
     }
     fn refreshing_id(&self, id: &str) -> bool {
         self.refreshing.as_deref() == Some(id)
@@ -450,7 +467,9 @@ impl Main {
             && matches!(action, Action::Login);
         if !self.panel.list()
             && !importing_login
-            && !(matches!(action, Action::Refresh(None)) && self.panel.inline())
+            && !(matches!(action, Action::Sync | Action::Refresh(None))
+                && self.panel.inline()
+                && !self.testing)
             && !(self.panel == Panel::Detail
                 && matches!(action, Action::Refresh(_) | Action::Subscription(_)))
         {
@@ -483,6 +502,11 @@ impl Main {
             if matches!(action, Action::Login) {
                 self.busy = true;
                 self.login = Some(crate::progress::Login::new());
+            }
+            if matches!(action, Action::Sync)
+                && self.pending.iter().any(|a| matches!(a, Action::Sync))
+            {
+                return;
             }
             if let Action::Subscription(id) = &action {
                 if self
@@ -539,7 +563,7 @@ impl Main {
         }
         let manual = matches!(action, Action::Refresh(None));
         let prepare = manual
-            || (matches!(action, Action::Init | Action::Tick(true))
+            || (matches!(action, Action::Init | Action::Tick(_, true))
                 && self.state.settings.refresh_minutes > 0);
         if prepare {
             self.cycle = Some(Default::default());
@@ -567,7 +591,7 @@ impl Main {
         self.background = background;
         self.busy = !background;
         let old_dark = self.state.settings.dark;
-        let feedback = true;
+        let feedback = !matches!(action, Action::Sync);
         if manual {
             self.notice_until = 0;
         }
@@ -575,6 +599,7 @@ impl Main {
             self.message = match action {
                 Action::Login => "正在启动浏览器授权…",
                 Action::Switch(_) | Action::Restore => "正在切换，请勿操作桌面端",
+                Action::Sync => "正在同步 NAS…",
                 _ => "正在处理…",
             }
             .into();
@@ -602,7 +627,7 @@ impl Main {
                         .retain(|id| view.state.records.contains_key(id));
                     if prepare {
                         view.cycle = result.is_ok().then(|| actions::RefreshBatch::new(&view.state, manual));
-                        // A click during the initial local scan should not query that account twice.
+                        // A click during the initial NAS scan should not query that account twice.
                         if let Some(batch)=&mut view.cycle {
                             view.pending.retain(|job| !matches!(job,Action::Refresh(Some(k)) if batch.prioritize(k)));
                         }
@@ -1088,7 +1113,7 @@ impl Render for Main {
                     }))
                     .rounded_lg()
                     .cursor_pointer()
-                    .when(self.busy, |s| s.cursor_not_allowed())
+                    .when(self.busy || self.testing, |s| s.cursor_not_allowed())
                     .when(selected, |s| {
                         s.bg(rgb(if c.base == 0xfafafb {
                             0xedeeef
@@ -1102,7 +1127,7 @@ impl Render for Main {
                     .child(Icon::new(icon).small())
                     .child(label)
                     .on_click(cx.listener(move |v, _, w, cx| {
-                        if v.busy || v.panel == p {
+                        if v.testing || v.busy || v.panel == p {
                             return;
                         }
                         v.origin = if p == Panel::Trash { p } else { Panel::Home };
@@ -1118,7 +1143,7 @@ impl Render for Main {
                     })),
             );
             if p == Panel::Trash {
-                let locked = self.busy;
+                let locked = self.busy || self.testing;
                 let refreshing = self.cycle.is_some()
                     || self
                         .pending
@@ -1149,16 +1174,34 @@ impl Render for Main {
                 side = side.child(refresh).child(div().flex_1());
             }
         }
+        let online = !s.settings.endpoint.is_empty();
+        let (status, shade) = if !online {
+            ("本地模式".into(), c.sub)
+        } else if s.sync_info.starts_with("已同步") {
+            (format!("已同步 {}", short_time(s.last_sync)), c.accent)
+        } else if s.sync_info.is_empty() {
+            ("等待同步".into(), c.sub)
+        } else {
+            ("同步异常".into(), 0xe18521)
+        };
         side = side.child(
             row()
                 .gap_1()
                 .px_1()
                 .pt_1()
+                .pb_0()
                 .mt_1()
                 .border_t_1()
                 .border_color(rgb(c.line))
-                .child(div().size(px(7.)).rounded_full().bg(rgb(c.accent)))
-                .child(muted("本地安全模式", c).flex_1()),
+                .child(div().size(px(7.)).rounded_full().bg(rgb(shade)))
+                .child(muted(status, c).flex_1())
+                .child(
+                    job("sync".into(), "", cx, Action::Sync)
+                        .ghost()
+                        .icon(Icon::default().path("switcher/refresh.svg"))
+                        .tooltip(format!("立即同步  {}", s.sync_info))
+                        .unavailable(!online || self.busy || self.testing),
+                ),
         );
         let page = row()
             .relative()
@@ -1217,7 +1260,7 @@ impl Render for Main {
                     .child(if trash {
                         "从主页移除的账号会显示在这里"
                     } else {
-                        "从左侧「导入账号」登录或导入备份"
+                        "从左侧「导入账号」登录或导入备份，也可以在设置中接入 WebDAV"
                     }),
             );
         }

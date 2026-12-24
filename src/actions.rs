@@ -1,4 +1,4 @@
-use crate::{codex, dialogs::*, models::*, process, store};
+use crate::{codex, dialogs::*, models::*, nas, process, store};
 #[derive(Clone)]
 pub enum Action {
     Login,
@@ -14,7 +14,8 @@ pub enum Action {
     Subscription(String),
     Restore,
     SaveSettings(Settings),
-    Tick(bool),
+    Sync,
+    Tick(bool, bool),
     Init,
 }
 pub(crate) fn merge_import(
@@ -46,6 +47,24 @@ pub(crate) fn merge_import(
         ),
         changed,
     )
+}
+fn sync(s: &mut Store, manual: bool) -> Result<()> {
+    if s.settings.endpoint.is_empty() {
+        return Err("请先在设置中配置 WebDAV".into());
+    }
+    match nas::sync(s, manual) {
+        Ok(message) => {
+            s.sync_info = message;
+            store::save(s)
+        }
+        Err(e) => {
+            s.sync_info = e.clone();
+            Err(e)
+        }
+    }
+}
+fn auto(s: &Store) -> bool {
+    s.settings.auto && !s.settings.endpoint.is_empty()
 }
 fn scan(s: &mut Store) -> Result<bool> {
     let active = codex::current()?
@@ -113,7 +132,20 @@ fn refresh(s: &mut Store, id: &str) -> Result<String> {
 fn apply(s: &mut Store, action: Action, progress: &crate::progress::Progress) -> Result<String> {
     match action {
         Action::Init | Action::Tick(..) => {
-            scan(s)?;
+            let (pull, query) = match action {
+                Action::Init => (true, true),
+                Action::Tick(p, q) => (p, q),
+                _ => unreachable!(),
+            };
+            let changed = scan(s)?;
+            if auto(s) && (pull || changed || query) {
+                store::save(s)?;
+                if let Err(e) = sync(s, false) {
+                    if e != nas::OFFLINE {
+                        return Err(e);
+                    }
+                }
+            }
             return Ok(String::new());
         }
         Action::Login | Action::Capture => {
@@ -211,15 +243,20 @@ fn apply(s: &mut Store, action: Action, progress: &crate::progress::Progress) ->
         }
         Action::Remove(id) => {
             let a = s.records.get(&id).ok_or("账号已移除")?;
-            confirm(&format!(
-                "彻底删除 {}？仅从本机账号库删除，无法从回收站恢复。不会退出桌面端或清除历史备份。",
-                a.label()
-            ))?;
+            confirm(&format!("彻底删除 {}？若已配置同步，后续同步将从远程账号库删除，无法从回收站恢复。不会退出桌面端或清除历史备份。",a.label()))?;
             s.purge(&id)?;
             return Ok("已彻底删除".into());
         }
         Action::Refresh(id) => {
             scan(s)?;
+            if auto(s) {
+                store::save(s)?;
+                if let Err(e) = sync(s, false) {
+                    if e != nas::OFFLINE {
+                        return Err(e);
+                    }
+                }
+            }
             return match id {
                 Some(id) => refresh(s, &id),
                 None => Ok(String::new()),
@@ -237,6 +274,13 @@ fn apply(s: &mut Store, action: Action, progress: &crate::progress::Progress) ->
             scan(s)?;
             progress.step(1)?;
             store::save(s)?;
+            if auto(s) {
+                if let Err(e) = sync(s, true) {
+                    if e != nas::OFFLINE {
+                        return Err(e);
+                    }
+                }
+            }
             if s.records.get(&id).is_some_and(|a| a.trashed) {
                 return Err("请先从回收站恢复账号".into());
             }
@@ -255,14 +299,41 @@ fn apply(s: &mut Store, action: Action, progress: &crate::progress::Progress) ->
             if next.startup != s.settings.startup {
                 process::startup(next.startup)?;
             }
+            if next.endpoint != s.settings.endpoint
+                || next.folder != s.settings.folder
+                || next.username != s.settings.username
+            {
+                s.base.clear();
+                s.last_sync = 0;
+                s.sync_info.clear();
+            }
             s.settings = next;
             return Ok("设置已保存".into());
+        }
+        Action::Sync => {
+            scan(s)?;
+            store::save(s)?;
+            sync(s, true)?;
+            return Ok(s.sync_info.clone());
         }
     }
     Ok("账号已更新".into())
 }
 pub fn run(s: &mut Store, action: Action, progress: &crate::progress::Progress) -> Result<String> {
+    let old = nas::versions(&s.records);
+    let configured = matches!(&action,Action::SaveSettings(next) if next.endpoint!=s.settings.endpoint || next.folder!=s.settings.folder || next.username!=s.settings.username || next.password!=s.settings.password || next.auto!=s.settings.auto);
+    let force = matches!(
+        action,
+        Action::Switch(_) | Action::Restore | Action::Import(..)
+    );
     let result = apply(s, action, progress);
     store::save(s)?;
+    let pending = nas::versions(&s.records);
+    if auto(s) && result.is_ok() && (configured || ((force || old != pending) && pending != s.base))
+    {
+        if let Err(err) = sync(s, false) {
+            return result.map(|message| format!("{message} · 本机已保存，{err}"));
+        }
+    }
     result
 }

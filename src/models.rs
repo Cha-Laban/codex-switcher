@@ -139,7 +139,7 @@ impl Account {
                 .to_string(),
             );
         }
-        // Preserve identity for legacy exported records.
+        // Preserve stable revision identifiers unless the record changes.
         if !self.trashed && self.position.is_none() {
             return hash(json!([self.auth_json, self.note, self.pinned]).to_string());
         }
@@ -204,6 +204,12 @@ impl Usage {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub endpoint: String,
+    pub folder: String,
+    pub username: String,
+    pub password: String,
+    pub auto: bool,
+    pub sync_minutes: u64,
     pub refresh_minutes: u64,
     pub dark: bool,
     pub startup: bool,
@@ -211,6 +217,12 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            endpoint: String::new(),
+            folder: "/CodexSwitcher/".into(),
+            username: String::new(),
+            password: String::new(),
+            auto: false,
+            sync_minutes: 5,
             refresh_minutes: 15,
             dark: false,
             startup: false,
@@ -222,13 +234,19 @@ impl Default for Settings {
 pub struct Store {
     pub records: Records,
     pub usage: BTreeMap<String, Usage>,
+    #[serde(default)]
+    pub base: BTreeMap<String, String>,
     pub settings: Settings,
+    #[serde(default)]
+    pub last_sync: i64,
     #[serde(default)]
     pub switched: BTreeMap<String, i64>,
     pub rollback: Option<Value>,
     pub last_seen: Option<String>,
     #[serde(skip)]
     pub active: Option<String>,
+    #[serde(skip)]
+    pub sync_info: String,
 }
 #[derive(Clone, Copy)]
 pub enum Movement {
