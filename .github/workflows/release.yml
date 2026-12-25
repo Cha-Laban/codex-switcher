@@ -58,73 +58,58 @@ jobs:
           path: dist/*
           if-no-files-found: error
   macos:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-26
-            target: aarch64-apple-darwin
-            arch: arm64
-          - runner: macos-26-intel
-            target: x86_64-apple-darwin
-            arch: x86_64
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    # Intel hosts can build both Darwin targets. Keep Apple Silicon execution
+    # tests in the independent native-arm.yml workflow so ARM queue capacity
+    # cannot prevent publishing a clearly labelled preview.
+    runs-on: macos-26-intel
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Build and unit tests
+      - name: Install current stable Rust and both macOS targets
         run: |
+          set -euo pipefail
           rustup update stable --no-self-update
           rustup default stable
-          rustup target add ${{ matrix.target }}
-          cargo test --locked --release --target ${{ matrix.target }}
-          cargo build --locked --release --target ${{ matrix.target }}
-      - name: Package and verify
+          rustup target add x86_64-apple-darwin aarch64-apple-darwin
+          rustc -V
+          xcodebuild -version
+          df -h
+      - name: Native Intel tests and build
         run: |
+          set -euo pipefail
+          cargo test --locked --release --target x86_64-apple-darwin
+          cargo build --locked --release --target x86_64-apple-darwin
+          mkdir -p binaries
+          install -m 755 target/x86_64-apple-darwin/release/codex-switcher binaries/codex-switcher-x86_64
+          lipo binaries/codex-switcher-x86_64 -verify_arch x86_64
+      - name: Apple Silicon cross-compile and test build
+        run: |
+          set -euo pipefail
+          export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          cargo test --locked --release --target aarch64-apple-darwin --no-run
+          cargo build --locked --release --target aarch64-apple-darwin
+          install -m 755 target/aarch64-apple-darwin/release/codex-switcher binaries/codex-switcher-arm64
+          lipo binaries/codex-switcher-arm64 -verify_arch arm64
+          echo 'ARM64 test binaries compiled; native execution is covered by the independent Apple Silicon workflow.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Package and verify all three macOS variants
+        run: |
+          set -euo pipefail
           version="$(sed -nE 's/^version = "([0-9.]+)"$/\1/p' Cargo.toml | head -1)"
           if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then exit 1; fi
-          bash scripts/package-macos.sh "target/${{ matrix.target }}/release/codex-switcher" "${{ matrix.arch }}" "$version" dist
+          lipo binaries/codex-switcher-arm64 binaries/codex-switcher-x86_64 -create -output binaries/codex-switcher-universal
+          lipo binaries/codex-switcher-universal -verify_arch arm64 x86_64
+          for arch in x86_64 arm64 universal; do
+            bash scripts/package-macos.sh "binaries/codex-switcher-$arch" "$arch" "$version" dist
+          done
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: macos-${{ matrix.arch }}
-          path: dist/*
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: binary-${{ matrix.arch }}
-          path: target/${{ matrix.target }}/release/codex-switcher
-          if-no-files-found: error
-  universal:
-    needs: macos
-    # Packaging only: lipo can combine both architectures on an Intel runner.
-    runs-on: macos-26-intel
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v8.0.2
-        with:
-          name: binary-arm64
-          path: binaries/arm64
-      - uses: actions/download-artifact@v8.0.2
-        with:
-          name: binary-x86_64
-          path: binaries/x86_64
-      - name: Combine and verify universal package
-        run: |
-          lipo -create binaries/arm64/codex-switcher binaries/x86_64/codex-switcher -output binaries/codex-switcher
-          version="$(sed -nE 's/^version = "([0-9.]+)"$/\1/p' Cargo.toml | head -1)"
-          bash scripts/package-macos.sh binaries/codex-switcher universal "$version" dist
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: macos-universal
+          name: macos-packages
           path: dist/*
           if-no-files-found: error
   release:
-    needs: [windows, macos, universal]
+    needs: [windows, macos]
     if: github.ref_type == 'tag' || inputs.publish == true
     runs-on: ubuntu-latest
     permissions:
@@ -135,9 +120,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8.0.2
         with:
-          pattern: macos-*
+          name: macos-packages
           path: dist
-          merge-multiple: true
       - uses: actions/download-artifact@v8.0.2
         with:
           name: windows-x86_64
