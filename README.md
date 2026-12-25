@@ -69,7 +69,7 @@ cargo build --locked --release
 Windows: `cargo build --locked --release --target x86_64-pc-windows-msvc`，再运行 `makensis installer.nsi`。
 macOS: 使用相应架构构建，运行 `bash scripts/package-macos.sh target/release/codex-switcher arm64 1.0.0 dist`（Intel 选择 x86_64）。
 
-GitHub Actions 自动构建 Windows x64 及 macOS ARM、Intel、Universal，测试通过后生成对应版本的 Release 和 SHA-256 校验文件。
+GitHub Actions 在原生 Windows x64 / Intel Mac 上运行单元测试，由 Intel Mac 交叉编译 Apple Silicon、构建 Universal，并验证包的架构、签名及完整性。Apple Silicon 测试程序也会在交叉编译阶段编译；原生 ARM 执行测试由独立的 [Apple Silicon Native Tests](https://github.com/Cha-Laban/codex-switcher/actions/workflows/native-arm.yml) 工作流验证。预览版不等待 ARM 主机排队，因此请以原生测试工作流结果为准，不将交叉编译当作设备实测。
 
 ## 参考
 
