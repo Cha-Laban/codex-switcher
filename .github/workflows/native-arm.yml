@@ -1,0 +1,39 @@
+name: Apple Silicon Native Tests
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - '.github/workflows/native-arm.yml'
+permissions:
+  contents: read
+concurrency:
+  group: native-arm-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+  MACOSX_DEPLOYMENT_TARGET: '13.0'
+jobs:
+  apple-silicon:
+    # Alternate standard ARM image; native execution is independent of the
+    # preview release so hosted runner scarcity does not block downloads.
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Native architecture and tests
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add aarch64-apple-darwin
+          cargo test --locked --release --target aarch64-apple-darwin
+          cargo build --locked --release --target aarch64-apple-darwin
+          lipo target/aarch64-apple-darwin/release/codex-switcher -verify_arch arm64
