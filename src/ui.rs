@@ -59,6 +59,7 @@ pub struct Main {
     pub message: String,
     selected: BTreeSet<String>,
     background: bool,
+    quitting: bool,
     refreshing: Option<String>,
     cycle: Option<actions::RefreshBatch>,
     pending: std::collections::VecDeque<Action>,
@@ -337,6 +338,7 @@ impl Main {
             message: String::new(),
             selected: BTreeSet::new(),
             background: false,
+            quitting: false,
             refreshing: None,
             cycle: None,
             pending: Default::default(),
@@ -376,7 +378,25 @@ impl Main {
         }
         view
     }
+    #[cfg(target_os = "macos")]
+    pub fn request_quit(&mut self, cx: &mut Context<Self>) {
+        self.quitting = true;
+        if let Some(login) = &self.login {
+            login.set(crate::progress::LoginPhase::Cancelled);
+        }
+        if let Some(progress) = &self.progress {
+            progress.cancel();
+        }
+        cx.notify();
+    }
+
     pub fn tick(&mut self, cx: &mut Context<Self>) {
+        if self.quitting {
+            if !self.working() {
+                cx.quit();
+            }
+            return;
+        }
         if let Some(a) = &self.login {
             let next = Some((a.phase(), a.remaining()));
             if self.login_display != next {
@@ -425,6 +445,9 @@ impl Main {
                 .any(|a| matches!(a,Action::Refresh(Some(k)) if k==id))
     }
     fn advance(&mut self, cx: &mut Ctx) {
+        if self.quitting {
+            return;
+        }
         // Keep one writer. Foreground operations take precedence over queued quota reads.
         if let Some(index) = self
             .pending

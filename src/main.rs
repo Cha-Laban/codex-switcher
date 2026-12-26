@@ -84,7 +84,17 @@ fn main() {
             return;
         }
     };
-    Application::new()
+    let application = Application::new();
+    #[cfg(target_os = "macos")]
+    application.on_reopen(|cx| {
+        if let Some(window) = cx.windows().first().copied() {
+            let _ = window.update(cx, |_, window, cx| {
+                window.activate_window();
+                cx.activate(true);
+            });
+        }
+    });
+    application
         .with_assets(SwitcherAssets)
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
@@ -107,8 +117,10 @@ fn main() {
             let mut content = None;
             let handle = cx
                 .open_window(options, |window, cx| {
-                    tray::frame(window);
                     let hide = tray.is_some();
+                    if hide || cfg!(target_os = "windows") {
+                        tray::frame(window);
+                    }
                     window.on_window_should_close(cx, move |window, cx| {
                         if hide {
                             tray::visible(window, false);
@@ -135,7 +147,7 @@ fn main() {
                                 if request == "show" {
                                     let _ = fs::remove_file(&signal);
                                     tray::visible(window, true);
-                                    window.activate_window();
+                                    cx.activate(true);
                                 } else if request == "quit" && !view.working() {
                                     let _ = fs::remove_file(&signal);
                                     cx.quit();
@@ -147,8 +159,9 @@ fn main() {
                                     match event {
                                         Event::Show => {
                                             tray::visible(window, true);
-                                            window.activate_window();
+                                            cx.activate(true);
                                         }
+                                        #[cfg(target_os = "windows")]
                                         Event::Run(action) => {
                                             if matches!(action, actions::Action::Switch(_)) {
                                                 tray::visible(window, true);
@@ -156,7 +169,11 @@ fn main() {
                                             }
                                             view.run(action, cx)
                                         }
+                                        #[cfg(target_os = "macos")]
+                                        Event::Quit => view.request_quit(cx),
+                                        #[cfg(target_os = "windows")]
                                         Event::Quit if !view.working() => cx.quit(),
+                                        #[cfg(target_os = "windows")]
                                         Event::Quit => {
                                             view.message = "正在处理请求，请完成后退出".into();
                                             cx.notify();
@@ -180,7 +197,7 @@ struct SwitcherAssets;
 impl gpui::AssetSource for SwitcherAssets {
     fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
         let svg:&'static [u8]=match path {
-            "switcher/terminal.svg"=>br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" stroke="black" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"><path d="M24 26A55 55 0 0 1 119 66M116 83A55 55 0 0 1 32 109M19 96A55 55 0 0 1 15 39M40 47L57 64L40 81M70 81H92"/></svg>"#,
+            "switcher/terminal.svg" => include_bytes!("../assets/terminal.svg"),
             "switcher/refresh.svg"=>br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="black" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"><path d="M20.5 9a8.75 8.75 0 1 0 .1 5.8M20.5 3.5V9H15"/></svg>"#,
             "switcher/switch.svg"=>br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="black" stroke-width="2" stroke-linejoin="round"><path d="M4 8h16l-4-4M20 16H4l4 4"/></svg>"#,
             _=>return gpui_component_assets::Assets.load(path),
