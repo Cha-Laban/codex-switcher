@@ -25,6 +25,8 @@
 | macOS 13+ | Intel (x86_64) | DMG | ZIP |
 | macOS 13+ | Universal | DMG | ZIP |
 
+macOS 13+ 是 Switcher 的安装目标；[官方 ChatGPT 桌面端要求 macOS 14+](https://help.openai.com/en/articles/9275200-downloading-the-chatgpt-macos-app)。[2027 年 1 月 15 日起结束 Intel Mac 官方支持](https://help.openai.com/en/articles/20001756-end-of-intel-mac-support-for-chatgpt-and-codex)，现有安装不计划主动停用，但后续兼容性不保证。新装或联调建议优先 Apple Silicon。
+
 Windows 运行安装包，或解压 ZIP 后启动 `codex-switcher.exe`。macOS 打开 DMG 或解压 ZIP，将应用拖入 Applications。
 
 本项目为独立开发的公开测试版，不是 OpenAI 官方产品。安装包未提供 Windows Authenticode 签名或 Apple notarization；macOS 为 ad-hoc 签名。请核对 Releases 的 `SHA256SUMS.txt`，不要关闭系统安全保护。Windows ARM64 暂不提供原生包；真实设备与账号切换仍需联调。
@@ -67,7 +69,7 @@ cargo build --locked --release
 ```
 
 Windows: `cargo build --locked --release --target x86_64-pc-windows-msvc`，再运行 `makensis installer.nsi`。
-macOS: 使用相应架构构建，运行 `bash scripts/package-macos.sh target/release/codex-switcher arm64 1.0.0 dist`（Intel 选择 x86_64）。
+macOS: 使用相应架构构建，运行 `bash scripts/package-macos.sh target/release/codex-switcher arm64 1.0.1 dist`（Intel 选择 x86_64）。
 
 GitHub Actions 在原生 Windows x64 / Intel Mac 上运行单元测试，由 Intel Mac 交叉编译 Apple Silicon、构建 Universal，并验证包的架构、签名及完整性。Apple Silicon 测试程序也会在交叉编译阶段编译；原生 ARM 执行测试由独立的 [Apple Silicon Native Tests](https://github.com/Cha-Laban/codex-switcher/actions/workflows/native-arm.yml) 工作流验证。预览版不等待 ARM 主机排队，因此请以原生测试工作流结果为准，不将交叉编译当作设备实测。
 
