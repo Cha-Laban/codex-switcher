@@ -61,7 +61,8 @@ jobs:
     # Intel hosts can build both Darwin targets. Keep Apple Silicon execution
     # tests in the independent native-arm.yml workflow so ARM queue capacity
     # cannot prevent publishing a clearly labelled preview.
-    runs-on: macos-26-intel
+    # Alternate Intel image: the macos-26-intel queue repeatedly failed to allocate a host.
+    runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7.0.1
@@ -70,6 +71,8 @@ jobs:
       - name: Install current stable Rust and both macOS targets
         run: |
           set -euo pipefail
+          # Use the current macOS 26 SDK available on this supported Intel image.
+          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
           rustup update stable --no-self-update
           rustup default stable
           rustup target add x86_64-apple-darwin aarch64-apple-darwin
