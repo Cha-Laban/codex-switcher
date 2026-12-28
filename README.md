@@ -31,6 +31,14 @@ Windows 运行安装包，或解压 ZIP 后启动 `codex-switcher.exe`。macOS �
 
 本项目为独立开发的公开测试版，不是 OpenAI 官方产品。安装包未提供 Windows Authenticode 签名或 Apple notarization；macOS 为 ad-hoc 签名。请核对 Releases 的 `SHA256SUMS.txt`，不要关闭系统安全保护。Windows ARM64 暂不提供原生包；真实设备与账号切换仍需联调。
 
+## 软件自动更新
+
+在「设置 → 软件更新」中检查新版本，可选择开启启动后自动检查（默认关闭，设置仅本机保存）。检查从本项目的 GitHub Releases 获取公开发行信息，支持当前公开预览版本，不会上传账号、登录信息或 WebDAV 配置。
+
+点击「下载更新」可看到实际字节数和百分比；下载后同时验证 GitHub 提供的 SHA256 摘要及 Release 校验清单。失败可从设置重试。通过校验后点击「安装并重启」，仅在账号任务完成后替换应用文件，保留账号库及设置。更新程序备份当前应用，替换失败尝试回滚；没有安装目录写权限、系统拦截或无法重启时，可手动下载安装包。Mac 从 DMG 拖入 Applications 后再运行，Windows 使用原始程序文件名。不会后台强制重启、降低版本或修改系统安全设置。
+
+注意：SHA256 校验用于完整性验证，依赖 GitHub HTTPS 及项目发布权限，并非独立的发布者数字签名。当前预览版仍未商业签名/公证。请仅使用本项目官方仓库的下载文件。
+
 ## 快速上手
 
 1. 安装并运行一次官方 ChatGPT/Codex 桌面端，确认 Codex 使用文件登录存储（`~/.codex/auth.json`）。
@@ -69,7 +77,7 @@ cargo build --locked --release
 ```
 
 Windows: `cargo build --locked --release --target x86_64-pc-windows-msvc`，再运行 `makensis installer.nsi`。
-macOS: 使用相应架构构建，运行 `bash scripts/package-macos.sh target/release/codex-switcher arm64 1.0.1 dist`（Intel 选择 x86_64）。
+macOS: 使用相应架构构建，运行 `bash scripts/package-macos.sh target/release/codex-switcher arm64 1.1.0 dist`（Intel 选择 x86_64）。
 
 GitHub Actions 在原生 Windows x64 / Intel Mac 上运行单元测试，由 Intel Mac 交叉编译 Apple Silicon、构建 Universal，并验证包的架构、签名及完整性。Apple Silicon 测试程序也会在交叉编译阶段编译；原生 ARM 执行测试由独立的 [Apple Silicon Native Tests](https://github.com/Cha-Laban/codex-switcher/actions/workflows/native-arm.yml) 工作流验证。预览版不等待 ARM 主机排队，因此请以原生测试工作流结果为准，不将交叉编译当作设备实测。
 

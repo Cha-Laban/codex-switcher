@@ -16,6 +16,7 @@ mod tests;
 mod transfer;
 mod tray;
 mod ui;
+mod updater;
 
 use fs2::FileExt;
 use gpui::*;
@@ -32,6 +33,7 @@ fn clock(time: i64) -> String {
         .unwrap_or_default()
 }
 fn main() {
+    if updater::maybe_apply() { return; }
     if fs::create_dir_all(store::root()).is_err() {
         return;
     }
@@ -63,6 +65,7 @@ fn main() {
         return;
     }
     let _ = fs::remove_file(&signal);
+    updater::cleanup();
     if let Ok(entries) = fs::read_dir(store::root()) {
         for e in entries.flatten() {
             let name = e.file_name();

@@ -277,6 +277,8 @@ impl Main {
         let d = &self.draft;
         let body = column()
             .gap_3()
+            .child(self.update_ui(c, cx))
+            .child(div().h(px(1.)).bg(rgb(c.line)))
             .child(muted("通用", c))
             .child(toggle("dark", "深色模式", d.dark, cx, |v, b| {
                 v.draft.dark = b

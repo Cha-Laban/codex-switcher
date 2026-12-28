@@ -17,6 +17,7 @@ use gpui_component::{
 use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 pub(crate) mod details;
 mod panels;
+mod update_ui;
 use details::*;
 
 type Field = Entity<InputState>;
@@ -60,6 +61,10 @@ pub struct Main {
     selected: BTreeSet<String>,
     background: bool,
     quitting: bool,
+    update: crate::updater::Manager,
+    update_auto: bool,
+    update_last_check: Option<Instant>,
+    update_revision: u64,
     refreshing: Option<String>,
     cycle: Option<actions::RefreshBatch>,
     pending: std::collections::VecDeque<Action>,
@@ -339,6 +344,10 @@ impl Main {
             selected: BTreeSet::new(),
             background: false,
             quitting: false,
+            update: crate::updater::Manager::new(),
+            update_auto: crate::updater::auto_check(),
+            update_last_check: None,
+            update_revision: 0,
             refreshing: None,
             cycle: None,
             pending: Default::default(),
@@ -391,6 +400,7 @@ impl Main {
     }
 
     pub fn tick(&mut self, cx: &mut Context<Self>) {
+        self.update_tick(cx);
         if self.quitting {
             if !self.working() {
                 cx.quit();
