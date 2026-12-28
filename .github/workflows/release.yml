@@ -6,6 +6,15 @@ on:
         description: Publish a versioned GitHub release after every build passes
         type: boolean
         default: true
+      macos_runner:
+        description: macOS build host (Apple Silicon or Intel)
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-15
+          - macos-26-intel
+          - macos-15-intel
   push:
     tags:
       - 'v*'
@@ -58,12 +67,11 @@ jobs:
           path: dist/*
           if-no-files-found: error
   macos:
-    # Intel hosts can build both Darwin targets. Keep Apple Silicon execution
-    # tests in the independent native-arm.yml workflow so ARM queue capacity
-    # cannot prevent publishing a clearly labelled preview.
-    # Alternate Intel image: the macos-26-intel queue repeatedly failed to allocate a host.
-    runs-on: macos-15-intel
-    timeout-minutes: 90
+    # Either host can build both variants. Apple Silicon runs native ARM tests
+    # and x86_64 tests through Rosetta; Intel runs native x86_64 tests and
+    # compiles ARM test binaries without claiming ARM execution.
+    runs-on: ${{ inputs.macos_runner || 'macos-26-intel' }}
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -71,31 +79,50 @@ jobs:
       - name: Install current stable Rust and both macOS targets
         run: |
           set -euo pipefail
-          # Use the current macOS 26 SDK available on this supported Intel image.
-          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+          if [[ "$RUNNER_ARCH" == X64 && -d /Applications/Xcode_26.3.app/Contents/Developer ]]; then
+            sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+          fi
           rustup update stable --no-self-update
           rustup default stable
           rustup target add x86_64-apple-darwin aarch64-apple-darwin
           rustc -V
           xcodebuild -version
+          uname -m
           df -h
-      - name: Native Intel tests and build
-        run: |
-          set -euo pipefail
-          cargo test --locked --release --target x86_64-apple-darwin
-          cargo build --locked --release --target x86_64-apple-darwin
-          mkdir -p binaries
-          install -m 755 target/x86_64-apple-darwin/release/codex-switcher binaries/codex-switcher-x86_64
-          lipo binaries/codex-switcher-x86_64 -verify_arch x86_64
-      - name: Apple Silicon cross-compile and test build
+      - name: Apple Silicon tests and build
         run: |
           set -euo pipefail
           export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
-          cargo test --locked --release --target aarch64-apple-darwin --no-run
+          mkdir -p binaries
+          if [[ "$(uname -m)" == arm64 ]]; then
+            cargo test --locked --release --target aarch64-apple-darwin
+            echo 'Apple Silicon tests executed natively.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            cargo test --locked --release --target aarch64-apple-darwin --no-run
+            echo 'ARM64 test binaries compiled; native execution is covered by the independent Apple Silicon workflow.' >> "$GITHUB_STEP_SUMMARY"
+          fi
           cargo build --locked --release --target aarch64-apple-darwin
           install -m 755 target/aarch64-apple-darwin/release/codex-switcher binaries/codex-switcher-arm64
           lipo binaries/codex-switcher-arm64 -verify_arch arm64
-          echo 'ARM64 test binaries compiled; native execution is covered by the independent Apple Silicon workflow.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Intel tests and build
+        run: |
+          set -euo pipefail
+          export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          if [[ "$(uname -m)" == arm64 ]]; then
+            # A real x86_64 execution test is mandatory, not just compilation.
+            if ! /usr/bin/arch -x86_64 /usr/bin/true; then
+              sudo softwareupdate --install-rosetta --agree-to-license
+            fi
+            /usr/bin/arch -x86_64 /usr/bin/true
+            export CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER="/usr/bin/arch -x86_64"
+            echo 'Intel tests executed via Rosetta on Apple Silicon; not native Intel hardware.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Intel tests executed natively.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          cargo test --locked --release --target x86_64-apple-darwin
+          cargo build --locked --release --target x86_64-apple-darwin
+          install -m 755 target/x86_64-apple-darwin/release/codex-switcher binaries/codex-switcher-x86_64
+          lipo binaries/codex-switcher-x86_64 -verify_arch x86_64
       - name: Package and verify all three macOS variants
         run: |
           set -euo pipefail
