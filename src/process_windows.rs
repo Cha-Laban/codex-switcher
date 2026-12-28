@@ -38,21 +38,8 @@ pub fn ps(script: &str, input: &[u8]) -> Result<Vec<u8>> {
 }
 const DESKTOP: &str = include_str!("desktop.ps1");
 pub fn close() -> Result<()> {
-    let result = ps(&format!("$mode='close'\n{DESKTOP}"), &[])
-        .map_err(|_| "无法确认默认桌面实例，请先从 Codex 托盘退出。未修改登录文件")?;
-    if result.is_empty() {
-        return Ok(());
-    }
-    let info = String::from_utf8_lossy(&result);
-    let (pid, start) = info
-        .split_once(',')
-        .and_then(|(pid, t)| Some((pid.parse::<u32>().ok()?, t.parse::<u64>().ok()?)))
-        .ok_or("无法核对桌面进程")?;
-    let output = ps(
-        &format!("$mode='force'\n$expectedPid={pid}\n$expectedStart={start}\n{DESKTOP}"),
-        &[],
-    )
-    .map_err(|_| "桌面端已变化或无法退出，未修改登录文件")?;
+    let output = ps(&format!("$mode='close'\n{DESKTOP}"), &[])
+        .map_err(|_| "无法确认桌面端已退出，请从 Codex 托盘退出。未修改登录文件")?;
     if !output.is_empty() {
         return Err("桌面端仍在运行，已停止切换".into());
     }

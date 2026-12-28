@@ -287,6 +287,7 @@ pub fn sync(s: &mut Store, interactive: bool) -> Result<String> {
         }
     }
     s.usage.retain(|id, _| records.contains_key(id));
+    s.switch_timings.retain(|id, _| records.contains_key(id));
     s.switched.retain(|id, _| records.contains_key(id));
     s.base = versions(&records);
     s.records = records;

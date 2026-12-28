@@ -437,3 +437,56 @@ fn webdav_is_unconfigured_and_opt_in_by_default() {
     assert_eq!(serialized["password"], "");
     assert_eq!(serialized["auto"], false);
 }
+
+#[test]
+fn switch_checks_identity_and_only_renews_when_needed() {
+    use crate::actions::switch_needs_refresh;
+    let mut s = Store::default();
+    let mut a = fixture("local");
+    let id = a.id.clone();
+    let at = 1_800_000_000;
+    s.put_account(a.clone());
+    assert!(switch_needs_refresh(&s, &id, at).unwrap());
+    let payload = URL_SAFE_NO_PAD.encode(json!({"exp": at + 121}).to_string());
+    a.auth_json["tokens"]["access_token"] = json!(format!("fake.{payload}.test"));
+    s.put_account(a);
+    assert!(!switch_needs_refresh(&s, &id, at).unwrap());
+    assert!(switch_needs_refresh(&s, &id, at + 1).unwrap());
+    assert!(switch_needs_refresh(&s, &id, at + 122).unwrap());
+    s.usage.entry(id.clone()).or_default().expired = true;
+    assert!(switch_needs_refresh(&s, &id, at).unwrap());
+    s.recycle(&id, true).unwrap();
+    assert!(switch_needs_refresh(&s, &id, at).is_err());
+    s.records.insert(id.clone(), fixture("other"));
+    assert!(switch_needs_refresh(&s, &id, at).is_err());
+    assert!(switch_needs_refresh(&s, "missing", at).is_err());
+}
+
+#[test]
+fn background_checks_respect_intervals_and_dirty_records() {
+    use crate::actions::{sync_due, verification_due};
+    let mut s = Store::default();
+    let a = fixture("demo");
+    let id = a.id.clone();
+    s.put_account(a);
+    s.settings.endpoint = "https://example.invalid/".into();
+    s.settings.auto = true;
+    s.settings.sync_minutes = 5;
+    s.settings.refresh_minutes = 15;
+    s.last_sync = now();
+    s.base = nas::versions(&s.records);
+    assert!(!sync_due(&s));
+    assert!(verification_due(&s, &id));
+    s.usage.entry(id.clone()).or_default().time = now();
+    assert!(!verification_due(&s, &id));
+    s.last_sync -= 301;
+    assert!(sync_due(&s));
+    s.last_sync = now();
+    s.records.get_mut(&id).unwrap().note = "changed".into();
+    assert!(sync_due(&s));
+    s.settings.auto = false;
+    s.settings.refresh_minutes = 0;
+    s.usage.clear();
+    assert!(!sync_due(&s));
+    assert!(!verification_due(&s, &id));
+}

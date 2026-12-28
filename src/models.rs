@@ -241,6 +241,8 @@ pub struct Store {
     pub last_sync: i64,
     #[serde(default)]
     pub switched: BTreeMap<String, i64>,
+    #[serde(default)]
+    pub switch_timings: BTreeMap<String, [u64; crate::progress::STEPS.len()]>,
     pub rollback: Option<Value>,
     pub last_seen: Option<String>,
     #[serde(skip)]
@@ -341,6 +343,7 @@ impl Store {
         self.records.remove(id);
         self.usage.remove(id);
         self.switched.remove(id);
+        self.switch_timings.remove(id);
         Ok(())
     }
 

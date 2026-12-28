@@ -437,10 +437,11 @@ pub fn switch(
         None => s.rollback.clone().ok_or("暂无可恢复的登录备份")?,
     };
     let expected = Account::parse(&next)?;
-    let before = current()?;
-    if let Some(value) = &before {
-        Account::parse(value)?;
+    if target.is_some_and(|id| id != expected.id) {
+        return Err("目标凭据身份已变化，已停止切换".into());
     }
+    let before = current()?;
+    let before_id = before.as_ref().map(Account::parse).transpose()?.map(|a| a.id);
     restart(
         progress,
         process::close,
@@ -449,6 +450,9 @@ pub fn switch(
             let previous = current()?;
             if let Some(raw) = &previous {
                 let captured = Account::parse(raw)?;
+                if before_id.as_ref() != Some(&captured.id) {
+                    return Err("退出期间登录账号发生变化，已停止写入".into());
+                }
                 if captured.id == expected.id && previous != before {
                     return Err("退出时登录信息发生变化，请重新操作".into());
                 }
@@ -468,12 +472,14 @@ pub fn switch(
         },
         process::launch,
     )?;
+    // Windows launch already confirmed both the window and its app-server.
+    #[cfg(not(target_os = "windows"))]
     thread::sleep(Duration::from_millis(900));
     let actual = Account::parse(&current()?.ok_or("未找到登录文件，可恢复登录")?)?;
-    s.observe(Some(&actual));
     if actual.id != expected.id {
         return Err("重启后登录文件身份不符，可恢复登录".into());
     }
+    s.observe(Some(&actual));
     Ok(())
 }
 

@@ -462,7 +462,7 @@ impl Main {
         if let Some(index) = self
             .pending
             .iter()
-            .position(|job| !matches!(job, Action::Refresh(_) | Action::Subscription(_)))
+            .position(|job| !matches!(job, Action::Refresh(_) | Action::Subscription(_) | Action::Quota(_) | Action::Tick(..) | Action::Sync))
         {
             if let Some(action) = self.pending.remove(index) {
                 self.start(action, cx);
@@ -475,7 +475,7 @@ impl Main {
             if let Some(id) = batch.next(&self.state) {
                 self.start(Action::Quota(id), cx);
             } else {
-                if batch.manual && self.notice_until <= now() {
+                if batch.manual && self.notice_until <= now() && self.panel != Panel::Progress {
                     self.message = batch.summary();
                     self.notice_until = now() + 5;
                 }
@@ -680,7 +680,7 @@ impl Main {
                         };
                     }
                     if let Err(error) = result {
-                        if !row || !view.cycle.as_ref().is_some_and(|b| b.manual) {
+                        if view.panel != Panel::Progress && (!row || !view.cycle.as_ref().is_some_and(|b| b.manual)) {
                             view.message = error;
                             view.notice_until = now() + 8;
                         }
@@ -712,6 +712,18 @@ impl Main {
                     .retain(|id| view.state.records.contains_key(id));
                 if switching {
                     view.failed = result.is_err();
+                    if result.is_ok() && actions::sync_due(&view.state)
+                        && !view.pending.iter().any(|job| matches!(job, Action::Sync | Action::Tick(true, _)))
+                    {
+                        view.pull = Instant::now();
+                        view.pending.push_back(Action::Tick(true, false));
+                    }
+                    if result.is_ok() && view.cycle.is_none()
+                        && !view.pending.iter().any(|job| matches!(job, Action::Refresh(_) | Action::Quota(_)))
+                        && actions::verification_due(&view.state, &view.note_id)
+                    {
+                        view.pending.push_back(Action::Quota(view.note_id.clone()));
+                    }
                     if let Some(p) = &view.progress {
                         view.last_step = p.current();
                     }

@@ -129,6 +129,32 @@ fn refresh(s: &mut Store, id: &str) -> Result<String> {
     }
     .into())
 }
+// An access token's expiry is a scheduling hint, not proof of server-side validity.
+pub(crate) fn switch_needs_refresh(s: &Store, id: &str, at: i64) -> Result<bool> {
+    let target = s.records.get(id).ok_or("目标账号不存在")?;
+    if target.trashed {
+        return Err("请先从回收站恢复账号".into());
+    }
+    let parsed = Account::parse(&target.auth_json)?;
+    if parsed.id != id {
+        return Err("登录凭据与目标账号不一致，请重新导入".into());
+    }
+    let expiry = parsed.profile().access;
+    Ok(s.usage.get(id).is_some_and(|u| u.expired)
+        || expiry.is_none_or(|expires| expires <= at + 120))
+}
+
+pub(crate) fn verification_due(s: &Store, id: &str) -> bool {
+    let minutes = s.settings.refresh_minutes;
+    minutes > 0 && s.records.get(id).is_some_and(|a| !a.trashed)
+        && s.usage.get(id).is_none_or(|u| now() - u.time >= (minutes * 60) as i64)
+}
+
+pub(crate) fn sync_due(s: &Store) -> bool {
+    auto(s) && (now() - s.last_sync >= (s.settings.sync_minutes * 60) as i64
+        || nas::versions(&s.records) != s.base)
+}
+
 fn apply(s: &mut Store, action: Action, progress: &crate::progress::Progress) -> Result<String> {
     match action {
         Action::Init | Action::Tick(..) => {
@@ -263,6 +289,9 @@ fn apply(s: &mut Store, action: Action, progress: &crate::progress::Progress) ->
             };
         }
         Action::Quota(id) => {
+            if s.records.get(&id).is_none_or(|a| a.trashed) {
+                return Ok(String::new());
+            }
             return refresh(s, &id);
         }
         Action::Subscription(id) => {
@@ -273,20 +302,13 @@ fn apply(s: &mut Store, action: Action, progress: &crate::progress::Progress) ->
             progress.step(0)?;
             scan(s)?;
             progress.step(1)?;
-            store::save(s)?;
-            if auto(s) {
-                if let Err(e) = sync(s, true) {
-                    if e != nas::OFFLINE {
-                        return Err(e);
-                    }
-                }
-            }
-            if s.records.get(&id).is_some_and(|a| a.trashed) {
-                return Err("请先从回收站恢复账号".into());
-            }
+            let renew = switch_needs_refresh(s, &id, now())?;
             progress.step(2)?;
-            codex::refresh(s, &id)?;
+            if renew {
+                codex::refresh(s, &id)?;
+            }
             codex::switch(s, Some(&id), progress)?;
+            s.switch_timings.insert(id.clone(), progress.elapsed_ms());
             s.switched.insert(id, now());
             return Ok("已重启桌面端并核对登录文件".into());
         }
@@ -320,12 +342,15 @@ fn apply(s: &mut Store, action: Action, progress: &crate::progress::Progress) ->
     Ok("账号已更新".into())
 }
 pub fn run(s: &mut Store, action: Action, progress: &crate::progress::Progress) -> Result<String> {
+    // Finish the local transaction before letting the UI schedule background sync.
+    if matches!(action, Action::Switch(_) | Action::Restore) {
+        let result = apply(s, action, progress);
+        store::save(s)?;
+        return result;
+    }
     let old = nas::versions(&s.records);
     let configured = matches!(&action,Action::SaveSettings(next) if next.endpoint!=s.settings.endpoint || next.folder!=s.settings.folder || next.username!=s.settings.username || next.password!=s.settings.password || next.auto!=s.settings.auto);
-    let force = matches!(
-        action,
-        Action::Switch(_) | Action::Restore | Action::Import(..)
-    );
+    let force = matches!(action, Action::Import(..));
     let result = apply(s, action, progress);
     store::save(s)?;
     let pending = nas::versions(&s.records);

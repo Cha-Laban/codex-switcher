@@ -199,6 +199,14 @@ impl Main {
                     .map(|t| clock(*t))
                     .unwrap_or("暂无记录".into()),
             ));
+        if let Some(ms) = self.state.switch_timings.get(id) {
+            body = body.child(pair("上次切换耗时", format!(
+                "{:.2} 秒 · 准备 {:.2} 秒 · 退出 {:.2} 秒 · 启动 {:.2} 秒",
+                ms.iter().sum::<u64>() as f64 / 1000.,
+                ms[..3].iter().sum::<u64>() as f64 / 1000.,
+                ms[3] as f64 / 1000., ms[6] as f64 / 1000.
+            )));
+        }
         if !u.error.is_empty() {
             body = body.child(muted(u.error, c).text_color(rgb(0xde5544)));
         }
@@ -324,10 +332,18 @@ impl Main {
         } else {
             STEPS.len()
         };
+        // Keep the original step indices for cancellation, recovery and saved timings.
+        let groups = [
+            (0..3, "检查账号与凭据"),
+            (3..4, STEPS[3].0),
+            (4..6, "备份并切换账号"),
+            (6..7, STEPS[6].0),
+            (7..8, STEPS[7].0),
+        ];
         let pct = if cancelled {
             0
         } else {
-            index * 100 / STEPS.len()
+            groups.iter().filter(|(range, _)| range.end <= index).count() * 100 / groups.len()
         };
         let target = self
             .state
@@ -351,14 +367,10 @@ impl Main {
             )
             .child(meter(pct as f64, shade, c));
         if !cancelled {
-            for (i, (title, desc)) in STEPS.iter().enumerate() {
-                let (status, icon, tone) = if i == 1
-                    && (self.state.settings.endpoint.is_empty() || !self.state.settings.auto)
-                {
-                    ("未启用", I::Dash, c.sub)
-                } else if i < index {
+            for (range, title) in groups {
+                let (status, icon, tone) = if range.end <= index {
                     ("已完成", I::CircleCheck, c.accent)
-                } else if i > index {
+                } else if range.start > index {
                     ("等待", I::Dash, c.sub)
                 } else if self.failed {
                     ("失败", I::CircleX, shade)
@@ -368,18 +380,25 @@ impl Main {
                 let mut step = row()
                     .gap_3()
                     .child(Icon::new(icon).small().text_color(rgb(tone)))
-                    .child(*title)
+                    .child(title)
                     .child(div().flex_1())
                     .child(muted(status, c).text_color(rgb(tone)));
-                if i == index && self.busy {
-                    step = step.child(muted(*desc, c));
+                if range.contains(&index) && self.busy {
+                    step = step.child(muted(STEPS[index].1, c));
+                } else if !self.busy && !self.failed {
+                    if let Some(ms) = self.state.switch_timings.get(&self.note_id) {
+                        let elapsed = ms[range].iter().sum::<u64>();
+                        step = step.child(muted(format!("{:.2} 秒", elapsed as f64 / 1000.), c));
+                    }
                 }
-                body = body.child(step.py_1());
+                body = body.child(step.py(px(2.)));
             }
         }
         body = body.child(div().p_3().rounded_lg().bg(rgb(c.base)).child(
             if cancelled && self.busy {
                 "正在等待当前请求结束，已取消后续操作".into()
+            } else if self.failed && !cancelled {
+                format!("{}失败 · {}", STEPS[index].0, self.message)
             } else {
                 self.message.clone()
             },

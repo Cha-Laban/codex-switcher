@@ -7,7 +7,7 @@
 
 ## 功能
 
-- **一键切换账号**：自动核验登录、备份当前身份、原子替换登录文件，并重启官方桌面端。
+- **一键切换账号**：优先使用本机缓存，检查账号与工作区、备份当前身份、原子替换登录文件，并重启官方桌面端。
 - **实时额度与订阅信息**：查看各账号额度、重置时间、套餐，支持定时刷新。
 - **账号整理**：官方浏览器授权、本机登录捕获、导入导出、备注、排序、回收站。
 - **WebDAV 同步**：手动配置自己的服务地址、目录、用户名和密码，可选择手动或自动同步；支持版本冲突处理、远程备份及并发写入校验。
@@ -44,6 +44,10 @@ Windows 运行安装包，或解压 ZIP 后启动 `codex-switcher.exe`。macOS �
 1. 安装并运行一次官方 ChatGPT/Codex 桌面端，确认 Codex 使用文件登录存储（`~/.codex/auth.json`）。
 2. 点击「导入账号」，可使用官方浏览器授权、捕获当前登录、导入 `auth.json` 或已有工具的备份。
 3. 查看额度，保存正在运行的任务后选择账号切换。如需回退，在设置中点击「恢复登录」。
+
+切换前仅在访问令牌有效期未知、剩余不超过两分钟或上次认证已失效时在线核验。其余情况先核对本地身份，重启后核对登录文件。若另一台设备刚更新凭据，可先手动同步。服务端撤销登录可能要到下一次在线请求时才会发现。
+
+切换后，已开启的自动同步和额度查询按间隔在后台执行，账号库有变更时也会安排同步。正在执行的请求会先完成，以避免并发写入登录文件。账号详情记录本机上次成功切换的耗时，不含排队和后台同步时间。
 4. 多设备同步请按下方步骤配置自己的 WebDAV。
 
 ### WebDAV 同步
@@ -77,7 +81,7 @@ cargo build --locked --release
 ```
 
 Windows: `cargo build --locked --release --target x86_64-pc-windows-msvc`，再运行 `makensis installer.nsi`。
-macOS: 使用相应架构构建，运行 `bash scripts/package-macos.sh target/release/codex-switcher arm64 1.1.0 dist`（Intel 选择 x86_64）。
+macOS: 使用相应架构构建，运行 `bash scripts/package-macos.sh target/release/codex-switcher arm64 1.1.2 dist`（Intel 选择 x86_64）。
 
 GitHub Actions 在原生 Windows x64 / Intel Mac 上运行单元测试，由 Intel Mac 交叉编译 Apple Silicon、构建 Universal，并验证包的架构、签名及完整性。Apple Silicon 测试程序也会在交叉编译阶段编译；原生 ARM 执行测试由独立的 [Apple Silicon Native Tests](https://github.com/Cha-Laban/codex-switcher/actions/workflows/native-arm.yml) 工作流验证。预览版不等待 ARM 主机排队，因此请以原生测试工作流结果为准，不将交叉编译当作设备实测。
 

@@ -34,37 +34,43 @@ if($mode -eq 'inspect'){Get-DesktopTree | Select-Object Id,MainWindowHandle,Proc
 if($mode -eq 'launch'){
     $target='shell:AppsFolder\'+$pkg.PackageFamilyName+'!App'
     Start-Process -FilePath "$env:WINDIR\explorer.exe" -ArgumentList $target
-    for ($i=0;$i -lt 45;$i++) {
+    $startup=[Diagnostics.Stopwatch]::StartNew()
+    while ($startup.ElapsedMilliseconds -lt 25000) {
         $windows=@(Get-DesktopProcess | Where-Object {$_.MainWindowHandle -ne 0})
         if ($windows.Count) {
             $appServer=Get-DesktopTree | Where-Object {$_.Path.StartsWith(($env:LOCALAPPDATA+'\OpenAI\Codex\bin\'),[StringComparison]::OrdinalIgnoreCase)}
             if($appServer){exit 0}
         }
-        Start-Sleep -Milliseconds 500
+        Start-Sleep -Milliseconds 160
     }
     exit 4
 }
-if($mode -notin 'close','force'){exit 5}
+if($mode -ne 'close'){exit 5}
 $targets=@(Get-DesktopTree)
 if(!$targets.Count){exit 0}
 $main=$targets[0]
-if($mode -eq 'close'){
-  if ($main.MainWindowHandle -ne 0){$null=$main.CloseMainWindow()}
-  Start-Sleep -Milliseconds 700
-  if(!$main.HasExited){
-     $task=Start-Process -FilePath "$env:SystemRoot\System32\taskkill.exe" -ArgumentList @('/PID',$main.Id) -PassThru -WindowStyle Hidden
-     $null=$task.WaitForExit(3000)
-  }
-} else {
-  if($main.Id -ne $expectedPid -or $main.StartTime.Ticks -ne $expectedStart){exit 9}
-  foreach($p in $targets){
-     if(!$p.HasExited){try {$p.Kill()} catch {if(!$p.HasExited){exit 9}}}
-  }
+$expectedPid=$main.Id
+$expectedStart=$main.StartTime.Ticks
+if ($main.MainWindowHandle -ne 0){$null=$main.CloseMainWindow()}
+if(!$main.WaitForExit(450) -and !$main.HasExited){
+    $task=Start-Process -FilePath "$env:SystemRoot\System32\taskkill.exe" -ArgumentList @('/PID',$expectedPid) -PassThru -WindowStyle Hidden
+    $null=$task.WaitForExit(1000)
 }
-for($i=0;$i -lt 30;$i++){
-   if($main.HasExited -and !($targets | Where-Object {!$_.HasExited}) -and !(Get-DesktopProcess)){exit 0}
-   Start-Sleep -Milliseconds 250
+# A tray-resident instance may ignore a normal close. Re-check its identity
+# and descendants in this same PowerShell host before escalating.
+if(!$main.HasExited -and !$main.WaitForExit(2500)){
+    $remaining=@(Get-DesktopTree)
+    if($remaining.Count){
+        if($main.HasExited -or $remaining[0].Id -ne $expectedPid -or $remaining[0].StartTime.Ticks -ne $expectedStart){exit 9}
+        foreach($p in $remaining){
+            if(!$p.HasExited){try {$p.Kill()} catch {if(!$p.HasExited){exit 9}}}
+        }
+        $targets+=$remaining
+    }
 }
-if($main.HasExited){exit 8}
-[Console]::Write("$($main.Id),$($main.StartTime.Ticks)")
-exit 0
+$wait=[Diagnostics.Stopwatch]::StartNew()
+while($wait.ElapsedMilliseconds -lt 7500){
+    if(!($targets | Where-Object {!$_.HasExited}) -and !(Get-DesktopProcess)){exit 0}
+    Start-Sleep -Milliseconds 100
+}
+exit 8
