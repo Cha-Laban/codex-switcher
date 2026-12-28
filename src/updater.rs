@@ -56,7 +56,7 @@ pub struct Available {
 pub enum State {
     Idle,
     Checking,
-    Current,
+    Current { checked: Instant, cached: bool },
     Available(Available),
     Downloading { received: u64, total: u64 },
     Verifying,
@@ -126,15 +126,28 @@ impl Manager {
         self.revision.fetch_add(1, Ordering::Release);
     }
     pub fn check(&self) {
-        if self.snapshot().busy() || matches!(self.snapshot(), State::Ready(_)) {
+        let mut state = self.state.lock().unwrap();
+        if state.busy() || matches!(&*state, State::Ready(_) | State::Available(_)) {
             return;
         }
-        self.set(State::Checking);
+        if let State::Current { checked, cached } = &mut *state {
+            if checked.elapsed() < Duration::from_secs(60) {
+                *cached = true;
+                self.revision.fetch_add(1, Ordering::Release);
+                return;
+            }
+        }
+        *state = State::Checking;
+        drop(state);
+        self.revision.fetch_add(1, Ordering::Release);
         let this = self.clone();
         thread::spawn(move || {
             this.set(match check() {
                 Ok(Some(v)) => State::Available(v),
-                Ok(None) => State::Current,
+                Ok(None) => State::Current {
+                    checked: Instant::now(),
+                    cached: false,
+                },
                 Err(e) => State::Failed(e),
             });
         });
@@ -281,8 +294,7 @@ fn select(releases: Vec<Release>, current: &str, suffix: &str) -> Result<Option<
     else {
         return Ok(None);
     };
-    // Current distribution is the public preview channel. Both stable and numeric preview
-    // releases are accepted, but never drafts, nonnumeric tags, or downgrades.
+    // Accept both stable and numeric preview releases, never drafts or downgrades.
     let package = asset(
         r,
         &format!("Codex-Switcher-{}-{suffix}", r.tag_name),
@@ -327,16 +339,45 @@ fn client() -> Result<Client> {
         .build()
         .map_err(|_| "无法建立更新连接".into())
 }
+fn rate_limit(headers: &reqwest::header::HeaderMap, status: u16) -> Option<String> {
+    let value = |key: &str| headers.get(key).and_then(|v| v.to_str().ok());
+    if status != 429
+        && !(status == 403
+            && (value("x-ratelimit-remaining") == Some("0") || value("retry-after").is_some()))
+    {
+        return None;
+    }
+    let now = chrono::Local::now().timestamp();
+    let reset = value("retry-after")
+        .and_then(|s| s.parse::<i64>().ok())
+        .and_then(|s| now.checked_add(s))
+        .or_else(|| value("x-ratelimit-reset")?.parse().ok())
+        .filter(|t| *t > now)
+        .and_then(|t| chrono::DateTime::from_timestamp(t, 0));
+    Some(match reset {
+        Some(t) => format!(
+            "GitHub 已限流，请于本机时间 {} 后重试",
+            t.with_timezone(&chrono::Local).format("%m-%d %H:%M:%S")
+        ),
+        None => "GitHub 已限流，请稍后重试".into(),
+    })
+}
 fn get(c: &Client, url: &str) -> Result<reqwest::blocking::Response> {
     let parsed = reqwest::Url::parse(url).map_err(|_| "更新地址无效")?;
     if !permitted(&parsed) {
         return Err("拒绝不受信任的下载地址".into());
     }
-    let r = c
-        .get(parsed)
+    let mut request = c.get(parsed);
+    if url == API || url.ends_with(".atom") || url.ends_with("/update.json") {
+        request = request.timeout(Duration::from_secs(12));
+    }
+    let r = request
         .send()
         .map_err(|_| "连接 GitHub 失败，请检查网络后重试")?;
     if !r.status().is_success() {
+        if let Some(message) = rate_limit(r.headers(), r.status().as_u16()) {
+            return Err(message);
+        }
         return Err(format!(
             "GitHub 请求失败 (HTTP {})，请稍后重试",
             r.status().as_u16()
@@ -354,10 +395,62 @@ fn read_limited(r: impl Read, max: u64) -> Result<Vec<u8>> {
     }
     Ok(data)
 }
+fn newest_tag(xml: &str) -> Option<String> {
+    let doc = roxmltree::Document::parse(xml).ok()?;
+    let feed = doc.root_element();
+    if !feed.has_tag_name(("http://www.w3.org/2005/Atom", "feed")) {
+        return None;
+    }
+    let prefix = format!("{RELEASES}/tag/");
+    feed.children()
+        .filter(|n| n.has_tag_name("entry"))
+        .flat_map(|entry| entry.children())
+        .filter(|n| n.has_tag_name("link") && n.attribute("rel") == Some("alternate"))
+        .filter_map(|n| n.attribute("href")?.strip_prefix(&prefix))
+        .filter_map(|tag| Some((tag_version(tag)?, tag)))
+        .max_by_key(|(v, _)| *v)
+        .map(|(_, tag)| tag.to_owned())
+}
+
+fn check_with(suffix: &str, fetch: impl Fn(&str) -> Result<Vec<u8>>) -> Result<Option<Available>> {
+    let feed = fetch(&format!("{RELEASES}.atom")).ok();
+    let tag = feed
+        .as_deref()
+        .and_then(|b| std::str::from_utf8(b).ok())
+        .and_then(newest_tag);
+    if let Some(tag) = tag.as_deref() {
+        if tag_version(tag) <= version(CURRENT) {
+            return Ok(None);
+        }
+        let url = format!("{RELEASES}/download/{tag}/update.json");
+        if let Ok(bytes) = fetch(&url) {
+            let release: Release =
+                serde_json::from_slice(&bytes).map_err(|_| "发布清单格式无效")?;
+            if release.tag_name != tag || release.draft {
+                return Err("发布清单与版本不符，已停止更新".into());
+            }
+            return select(vec![release], CURRENT, suffix);
+        }
+    }
+    // Older releases have no update.json. Never treat a broken feed as "up to date".
+    let releases: Vec<Release> =
+        serde_json::from_slice(&fetch(API)?).map_err(|_| "GitHub 返回的版本信息无效")?;
+    if !releases.iter().any(|r| {
+        !r.draft
+            && tag_version(&r.tag_name).is_some()
+            && tag
+                .as_deref()
+                .is_none_or(|t| tag_version(&r.tag_name) >= tag_version(t))
+    }) {
+        return Err("GitHub 发布信息尚未同步，请稍后重试".into());
+    }
+    select(releases, CURRENT, suffix)
+}
 fn check() -> Result<Option<Available>> {
-    let data = read_limited(get(&client()?, API)?, MAX_META)?;
-    let releases = serde_json::from_slice(&data).map_err(|_| "GitHub 返回的版本信息无效")?;
-    select(releases, CURRENT, platform_suffix()?)
+    let c = client()?;
+    check_with(platform_suffix()?, |url| {
+        read_limited(get(&c, url)?, MAX_META)
+    })
 }
 fn sha256(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
@@ -937,6 +1030,72 @@ pub fn cleanup() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn feed(tag: &str) -> Vec<u8> {
+        format!(
+            r#"<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+            <link rel="alternate" href="{RELEASES}/tag/{tag}"/>
+            </entry></feed>"#
+        )
+        .into_bytes()
+    }
+    #[test]
+    fn current_feed_avoids_api() {
+        let result = check_with("windows-x86_64.zip", |url| {
+            assert_eq!(url, format!("{RELEASES}.atom"));
+            Ok(feed(&format!("v{CURRENT}")))
+        });
+        assert!(result.unwrap().is_none());
+    }
+    #[test]
+    fn new_release_uses_public_metadata_without_api() {
+        let suffix = "windows-x86_64.zip";
+        let tag = "v999.0.0";
+        let update = check_with(suffix, |url| {
+            if url.ends_with(".atom") {
+                return Ok(feed(tag));
+            }
+            assert_eq!(url, format!("{RELEASES}/download/{tag}/update.json"));
+            let assets: Vec<_> = sample(tag, false, suffix)
+                .assets
+                .into_iter()
+                .map(|a| {
+                    serde_json::json!({
+                        "name": a.name, "browser_download_url": a.browser_download_url,
+                        "size": a.size, "digest": a.digest
+                    })
+                })
+                .collect();
+            Ok(serde_json::to_vec(&serde_json::json!({
+                "tag_name": tag, "draft": false, "prerelease": true, "assets": assets
+            }))
+            .unwrap())
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(update.version, "999.0.0");
+    }
+    #[test]
+    fn missing_metadata_falls_back_but_does_not_hide_errors() {
+        let result = check_with("macos-arm64.zip", |url| {
+            if url == API {
+                Err("限流".into())
+            } else if url.ends_with(".atom") {
+                Ok(feed("v999.0.0"))
+            } else {
+                assert_eq!(url, format!("{RELEASES}/download/v999.0.0/update.json"));
+                Err("404".into())
+            }
+        });
+        assert_eq!(result.unwrap_err(), "限流");
+    }
+    #[test]
+    fn distinguishes_access_denied_from_rate_limit() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        assert!(rate_limit(&headers, 403).is_none());
+        headers.insert("x-ratelimit-remaining", "0".parse().unwrap());
+        headers.insert("x-ratelimit-reset", "4102444800".parse().unwrap());
+        assert!(rate_limit(&headers, 403).unwrap().contains("本机时间"));
+    }
     fn sample(tag: &str, draft: bool, suffix: &str) -> Release {
         let h = "a".repeat(64);
         let a = |name: &str| Asset {

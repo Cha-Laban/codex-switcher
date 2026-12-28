@@ -139,6 +139,17 @@ jobs:
             test -s "dist/$prefix-$name"
           done
           (cd dist && sha256sum -- *.exe *.zip *.dmg > SHA256SUMS.txt)
+          # Same metadata shape as the Releases API, available without its shared IP quota.
+          (
+            cd dist
+            for file in *.zip SHA256SUMS.txt; do
+              jq -n --arg name "$file" --argjson size "$(stat -c %s "$file")" \
+                --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$file" \
+                --arg hash "$(sha256sum "$file" | cut -d ' ' -f1)" \
+                '{name:$name, size:$size, browser_download_url:$url, digest:("sha256:" + $hash)}'
+            done | jq -s --arg tag "$tag" --rawfile notes ../CHANGELOG.md \
+              '{tag_name:$tag, draft:false, prerelease:false, body:$notes, assets:.}' > update.json
+          )
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag already exists; bump version to avoid replacing published binaries." >&2
             exit 1

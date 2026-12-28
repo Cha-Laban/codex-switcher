@@ -63,7 +63,6 @@ pub struct Main {
     quitting: bool,
     update: crate::updater::Manager,
     update_auto: bool,
-    update_last_check: Option<Instant>,
     update_revision: u64,
     refreshing: Option<String>,
     cycle: Option<actions::RefreshBatch>,
@@ -346,7 +345,6 @@ impl Main {
             quitting: false,
             update: crate::updater::Manager::new(),
             update_auto: crate::updater::auto_check(),
-            update_last_check: None,
             update_revision: 0,
             refreshing: None,
             cycle: None,
@@ -379,6 +377,9 @@ impl Main {
             export: None,
             note_id: String::new(),
         };
+        if view.update_auto && matches!(view.update.snapshot(), crate::updater::State::Idle) {
+            view.update.check();
+        }
         if view.state.settings.endpoint.is_empty() && std::env::args().any(|arg| arg == "--connect")
         {
             view.open(Panel::Settings, w, cx);

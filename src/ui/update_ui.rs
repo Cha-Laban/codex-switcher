@@ -6,13 +6,6 @@ impl Main {
         let rev = self.update.revision();
         if rev != self.update_revision {
             self.update_revision = rev;
-            if matches!(
-                self.update.snapshot(),
-                State::Installed(_) | State::Failed(_)
-            ) && self.update_last_check.is_none()
-            {
-                self.update_last_check = Some(Instant::now());
-            }
             if let State::Available(v) = self.update.snapshot() {
                 if self.panel != Panel::Settings {
                     self.message = format!("发现新版本 v{}，可在设置中升级", v.version);
@@ -21,26 +14,9 @@ impl Main {
             }
             cx.notify();
         }
-        // Optional local-only preference. Automatically check, but never install or restart
-        // without a deliberate user click. Do not contact GitHub on every polling tick.
-        if self.update_auto
-            && !self.quitting
-            && !self.working()
-            && self
-                .update_last_check
-                .is_none_or(|t| t.elapsed().as_secs() >= 6 * 60 * 60)
-            && matches!(
-                self.update.snapshot(),
-                State::Idle | State::Current | State::Failed(_) | State::Installed(_)
-            )
-        {
-            self.update_last_check = Some(Instant::now());
-            self.update.check();
-        }
     }
 
     fn check_version(&mut self) {
-        self.update_last_check = Some(Instant::now());
         self.update.check();
     }
 
@@ -84,7 +60,7 @@ impl Main {
             .child(
                 row()
                     .justify_between()
-                    .child(muted("启动后自动检查新版本", c))
+                    .child(muted("每次启动时检查一次新版本", c))
                     .child(
                         Switch::new("update-auto-check")
                             .checked(self.update_auto)
@@ -92,9 +68,6 @@ impl Main {
                                 match updater::save_auto_check(*enabled) {
                                     Ok(()) => {
                                         v.update_auto = *enabled;
-                                        if *enabled {
-                                            v.check_version();
-                                        }
                                     }
                                     Err(e) => {
                                         v.feedback = e;
@@ -136,9 +109,13 @@ impl Main {
                     .child(muted("正在连接 GitHub，检查更新…", c))
                     .child(check_button(cx).loading(true).unavailable(true));
             }
-            State::Current => {
+            State::Current { cached, .. } => {
                 box_ = box_
-                    .child(div().text_color(rgb(c.accent)).child("当前已是最新版本"))
+                    .child(div().text_color(rgb(c.accent)).child(if cached {
+                        "当前已是最新版本（已复用 1 分钟内的检查结果）"
+                    } else {
+                        "当前已是最新版本"
+                    }))
                     .child(row().child(check_button(cx)).child(release_button(cx)));
             }
             State::Available(v) => {
