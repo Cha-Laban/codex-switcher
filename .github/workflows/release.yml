@@ -143,4 +143,4 @@ jobs:
             echo "Release $tag already exists; bump version to avoid replacing published binaries." >&2
             exit 1
           fi
-          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Codex Switcher $tag" --notes-file CHANGELOG.md --prerelease
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Codex Switcher $tag" --notes-file CHANGELOG.md --latest

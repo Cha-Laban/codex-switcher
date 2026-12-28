@@ -9,7 +9,7 @@
 
 - **一键切换账号**：自动核验登录、备份当前身份、原子替换登录文件，并重启官方桌面端。
 - **实时额度与订阅信息**：查看各账号额度、重置时间、套餐，支持定时刷新。
-- **账号整理**：官方浏览器授权、本机登录捕获、导入导出、备注、排序、回收站。
+- **账号整理**：官方浏览器授权（最长等待 10 分钟）、本机登录捕获、导入导出、备注、排序、回收站。
 - **WebDAV 同步**：手动配置自己的服务地址、目录、用户名和密码，可选择手动或自动同步；支持版本冲突处理、远程备份及并发写入校验。
 - **本机安全存储**：Windows DPAPI 与 macOS Keychain + AES-256-GCM；支持 Argon2id + AES-256-GCM 加密备份。
 - **平台适配**：系统托盘、开机启动、深色模式；Windows 与 Apple Silicon、Intel Mac。
@@ -77,7 +77,7 @@ cargo build --locked --release
 ```
 
 Windows: `cargo build --locked --release --target x86_64-pc-windows-msvc`，再运行 `makensis installer.nsi`。
-macOS: 使用相应架构构建，运行 `bash scripts/package-macos.sh target/release/codex-switcher arm64 1.1.0 dist`（Intel 选择 x86_64）。
+macOS: 使用相应架构构建，运行 `bash scripts/package-macos.sh target/release/codex-switcher arm64 1.1.1 dist`（Intel 选择 x86_64）。
 
 GitHub Actions 在原生 Windows x64 / Intel Mac 上运行单元测试，由 Intel Mac 交叉编译 Apple Silicon、构建 Universal，并验证包的架构、签名及完整性。Apple Silicon 测试程序也会在交叉编译阶段编译；原生 ARM 执行测试由独立的 [Apple Silicon Native Tests](https://github.com/Cha-Laban/codex-switcher/actions/workflows/native-arm.yml) 工作流验证。预览版不等待 ARM 主机排队，因此请以原生测试工作流结果为准，不将交叉编译当作设备实测。
 
