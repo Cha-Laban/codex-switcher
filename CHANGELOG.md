@@ -20,4 +20,4 @@
 - 下载完成并确认后关闭 Switcher，备份应用文件、替换并自动重启；保留账号库、设置及 WebDAV 配置。安装失败提供提示及回滚路径。
 - 保留 macOS 菜单栏及 Windows 原生功能。
 
-Windows x64 和 macOS arm64、Intel、Universal 安装版及 ZIP。此版本为公开预览；真实设备更新和账号切换需联调；Apple Silicon 原生测试以独立工作流为准。Windows 未商业签名、Mac 未公证，SHA256 并非独立发布者签名。建议使用 Apple Silicon；Intel Mac 官方 ChatGPT/Codex 支持将于 2027 年 1 月 15 日结束。
+Windows x64 和 macOS arm64、Intel、Universal 安装版及 ZIP。此版本为公开预览；真实设备更新和账号切换需联调；Mac 测试执行方式以发布工作流为准（Apple Silicon 原生运行、Intel 原生或 Rosetta 运行；交叉编译与 Rosetta 不代表 Intel 实机测试）。Windows 未商业签名、Mac 未公证，SHA256 并非独立发布者签名。建议使用 Apple Silicon；Intel Mac 官方 ChatGPT/Codex 支持将于 2027 年 1 月 15 日结束。
