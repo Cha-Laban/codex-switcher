@@ -207,7 +207,7 @@ fn cancel_login_rejects_late_callback_and_reopen() {
     use crate::progress::{Login, LoginPhase::*};
     let a = Login::new();
     let worker = a.clone();
-    assert!(a.remaining() <= 180);
+    assert!(a.remaining() <= 600);
     assert!(!a.set(Reopen));
     assert!(worker.set(Waiting));
     assert!(a.set(Reopen));

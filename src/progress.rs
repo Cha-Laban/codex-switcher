@@ -64,6 +64,9 @@ pub enum LoginPhase {
     Cancelled,
     Saving,
 }
+// Match the official Codex App Server browser-login limit (10 minutes).
+const LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
 #[derive(Clone)]
 pub struct Login {
     phase: Arc<std::sync::Mutex<LoginPhase>>,
@@ -73,7 +76,7 @@ impl Login {
     pub fn new() -> Self {
         Self {
             phase: Arc::new(std::sync::Mutex::new(LoginPhase::Starting)),
-            deadline: std::time::Instant::now() + std::time::Duration::from_secs(180),
+            deadline: std::time::Instant::now() + LOGIN_TIMEOUT,
         }
     }
     pub fn phase(&self) -> LoginPhase {
@@ -96,5 +99,57 @@ impl Login {
         }
         *phase = next;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn switch_timings_measure_each_step_without_counting_skipped_steps() {
+        let progress = Progress::default();
+        let start = Instant::now() - Duration::from_secs(2);
+        assert!(progress.starts[0].set(start).is_ok());
+        assert!(progress.starts[1].set(start + Duration::from_millis(100)).is_ok());
+        assert!(progress.starts[3].set(start + Duration::from_millis(300)).is_ok());
+        let elapsed = progress.elapsed_ms();
+        assert_eq!(elapsed[0], 100);
+        assert_eq!(elapsed[1], 200);
+        assert_eq!(elapsed[2], 0);
+        assert!(elapsed[3] >= 1700);
+        assert_eq!(elapsed[4..], [0; 4]);
+    }
+
+    #[test]
+    fn browser_login_has_ten_minute_deadline() {
+        let before = Instant::now();
+        let login = Login::new();
+        let after = Instant::now();
+        assert!(login.deadline >= before + Duration::from_secs(600));
+        assert!(login.deadline <= after + Duration::from_secs(600));
+        assert!(login.remaining() <= 600);
+    }
+
+    #[test]
+    fn expired_login_countdown_saturates_at_zero() {
+        let mut login = Login::new();
+        login.deadline = Instant::now() - Duration::from_secs(1);
+        assert_eq!(login.remaining(), 0);
+    }
+
+    #[test]
+    fn reopening_keeps_deadline_and_cancel_blocks_late_success() {
+        let login = Login::new();
+        let deadline = login.deadline;
+        assert!(login.set(LoginPhase::Waiting));
+        assert!(login.set(LoginPhase::Reopen));
+        assert!(login.set(LoginPhase::Waiting));
+        assert_eq!(login.deadline, deadline);
+        let callback = login.clone();
+        assert!(login.set(LoginPhase::Cancelled));
+        assert!(!callback.set(LoginPhase::Saving));
+        assert_eq!(login.phase(), LoginPhase::Cancelled);
     }
 }
